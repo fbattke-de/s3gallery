@@ -18,6 +18,7 @@ import org.fossify.gallery.dialogs.*
 import org.fossify.gallery.extensions.*
 import org.fossify.gallery.helpers.*
 import org.fossify.gallery.models.AlbumCover
+import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -967,6 +968,7 @@ class SettingsActivity : SimpleActivity() {
                 put(SHOW_RECYCLE_BIN_LAST, config.showRecycleBinLast)
                 put(SORT_ORDER, config.sorting)
                 put(DIRECTORY_SORT_ORDER, config.directorySorting)
+                put(FOLDER_DIRECTORY_SORT_ORDERS, Gson().toJson(config.folderDirectorySortings))
                 put(GROUP_BY, config.groupBy)
                 put(GROUP_DIRECT_SUBFOLDERS, config.groupDirectSubfolders)
                 put(PINNED_FOLDERS, TextUtils.join(",", config.pinnedFolders))
@@ -1114,6 +1116,11 @@ class SettingsActivity : SimpleActivity() {
                 SHOW_RECYCLE_BIN_LAST -> config.showRecycleBinLast = value.toBoolean()
                 SORT_ORDER -> config.sorting = value.toInt()
                 DIRECTORY_SORT_ORDER -> config.directorySorting = value.toInt()
+                FOLDER_DIRECTORY_SORT_ORDERS -> {
+                    val sortings = JSONObject(value.toString())
+                    config.folderDirectorySortings = sortings.keys().asSequence().associateWith { sortings.getInt(it) }
+                }
+
                 GROUP_BY -> config.groupBy = value.toInt()
                 GROUP_DIRECT_SUBFOLDERS -> config.groupDirectSubfolders = value.toBoolean()
                 PINNED_FOLDERS -> config.addPinnedFolders(value.toStringSet())

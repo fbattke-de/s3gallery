@@ -24,6 +24,34 @@ class Config(context: Context) : BaseConfig(context) {
         get(): Int = prefs.getInt(DIRECTORY_SORT_ORDER, SORT_BY_DATE_MODIFIED or SORT_DESCENDING)
         set(order) = prefs.edit().putInt(DIRECTORY_SORT_ORDER, order).apply()
 
+    /** The order of the subfolders shown in [path], which can differ from [directorySorting]. */
+    fun getFolderDirectorySorting(path: String) = prefs.getInt(getDirectorySortingKey(path), directorySorting)
+
+    fun saveFolderDirectorySorting(path: String, value: Int) = prefs.edit().putInt(getDirectorySortingKey(path), value).apply()
+
+    fun removeFolderDirectorySorting(path: String) = prefs.edit().remove(getDirectorySortingKey(path)).apply()
+
+    fun hasFolderDirectorySorting(path: String) = path.isNotEmpty() && prefs.contains(getDirectorySortingKey(path))
+
+    /** All orders that can apply where the folder [path] is shown, to know which of its properties are needed. */
+    fun getDirectorySortingsAround(path: String): Int {
+        var sortings = directorySorting
+        var folder = path
+        while (folder.startsWith('/') && folder.length > 1) {
+            sortings = sortings or prefs.getInt(getDirectorySortingKey(folder), 0)
+            folder = folder.substringBeforeLast('/')
+        }
+        return sortings
+    }
+
+    var folderDirectorySortings: Map<String, Int>
+        get() = prefs.all.filterKeys { it.startsWith(DIRECTORY_SORT_FOLDER_PREFIX) }
+            .mapKeys { it.key.removePrefix(DIRECTORY_SORT_FOLDER_PREFIX) }
+            .mapValues { it.value as Int }
+        set(sortings) = sortings.forEach { (path, sorting) -> saveFolderDirectorySorting(path, sorting) }
+
+    private fun getDirectorySortingKey(path: String) = DIRECTORY_SORT_FOLDER_PREFIX + path.lowercase(Locale.getDefault())
+
     fun saveFolderGrouping(path: String, value: Int) {
         if (path.isEmpty()) {
             groupBy = value

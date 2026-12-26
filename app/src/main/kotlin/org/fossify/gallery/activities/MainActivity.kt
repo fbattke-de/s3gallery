@@ -674,17 +674,10 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     }
 
     private fun showSortingDialog() {
-        ChangeSortingDialog(this, true, false) {
+        val isInFolder = config.groupDirectSubfolders && mCurrentPathPrefix.isNotEmpty()
+        ChangeSortingDialog(this, true, isInFolder, if (isInFolder) mCurrentPathPrefix else "") {
             binding.directoriesGrid.adapter = null
-            if (config.directorySorting and SORT_BY_DATE_MODIFIED != 0 || config.directorySorting and SORT_BY_DATE_TAKEN != 0) {
-                getDirectories()
-            } else {
-                ensureBackgroundThread {
-                    gotDirectories(getCurrentDirs())
-                }
-            }
-
-            getRecyclerAdapter()?.directorySorting = config.directorySorting
+            getDirectories()
         }
     }
 
@@ -1162,7 +1155,6 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         val includedFolders = config.includedFolders
         val noMediaFolders = getNoMediaFoldersSync()
         val tempFolderPath = config.tempFolderPath
-        val getProperFileSize = config.directorySorting and SORT_BY_SIZE != 0
         val dirPathsToRemove = ArrayList<String>()
         val lastModifieds = mLastMediaFetcher!!.getLastModifieds()
         val dateTakens = mLastMediaFetcher!!.getDateTakens()
@@ -1214,14 +1206,16 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                 }
 
                 val sorting = config.getFolderSorting(directory.path)
+                val directorySorting = config.getDirectorySortingsAround(directory.path)
+                val getProperFileSize = directorySorting and SORT_BY_SIZE != 0
                 val grouping = config.getFolderGrouping(directory.path)
-                val getProperDateTaken = config.directorySorting and SORT_BY_DATE_TAKEN != 0
+                val getProperDateTaken = directorySorting and SORT_BY_DATE_TAKEN != 0
                         || sorting and SORT_BY_DATE_TAKEN != 0
                         || grouping and GROUP_BY_DATE_TAKEN_DAILY != 0
                         || grouping and GROUP_BY_DATE_TAKEN_MONTHLY != 0
 
                 val getProperLastModified =
-                    config.directorySorting and SORT_BY_DATE_MODIFIED != 0
+                    directorySorting and SORT_BY_DATE_MODIFIED != 0
                             || sorting and SORT_BY_DATE_MODIFIED != 0
                             || grouping and GROUP_BY_LAST_MODIFIED_DAILY != 0
                             || grouping and GROUP_BY_LAST_MODIFIED_MONTHLY != 0
@@ -1339,13 +1333,15 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             }
 
             val sorting = config.getFolderSorting(folder)
+            val directorySorting = config.getDirectorySortingsAround(folder)
+            val getProperFileSize = directorySorting and SORT_BY_SIZE != 0
             val grouping = config.getFolderGrouping(folder)
-            val getProperDateTaken = config.directorySorting and SORT_BY_DATE_TAKEN != 0
+            val getProperDateTaken = directorySorting and SORT_BY_DATE_TAKEN != 0
                     || sorting and SORT_BY_DATE_TAKEN != 0
                     || grouping and GROUP_BY_DATE_TAKEN_DAILY != 0
                     || grouping and GROUP_BY_DATE_TAKEN_MONTHLY != 0
 
-            val getProperLastModified = config.directorySorting and SORT_BY_DATE_MODIFIED != 0
+            val getProperLastModified = directorySorting and SORT_BY_DATE_MODIFIED != 0
                     || sorting and SORT_BY_DATE_MODIFIED != 0
                     || grouping and GROUP_BY_LAST_MODIFIED_DAILY != 0
                     || grouping and GROUP_BY_LAST_MODIFIED_MONTHLY != 0
@@ -1403,6 +1399,12 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
         if (load != mLoadId.get()) {
             return
+        }
+
+        // its order can depend on dates that were not known before
+        val shownSorting = config.getFolderDirectorySorting(mCurrentPathPrefix)
+        if (config.hasFolderDirectorySorting(mCurrentPathPrefix) && shownSorting and (SORT_BY_DATE_MODIFIED or SORT_BY_DATE_TAKEN) != 0) {
+            setupAdapter(dirs, load = load)
         }
 
         mLoadedInitialPhotos = true
@@ -1546,6 +1548,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                     setupAdapter(mDirs, "")
                 }
             }.apply {
+                currentPath = mCurrentPathPrefix
                 setupZoomListener(mZoomListener)
                 runOnUiThread {
                     if (load != mLoadId.get()) return@runOnUiThread
@@ -1568,7 +1571,8 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                 }
                 checkPlaceholderVisibility(dirsToShow)
 
-                (binding.directoriesGrid.adapter as? DirectoryAdapter)?.updateDirs(dirsToShow)
+                getRecyclerAdapter()?.currentPath = mCurrentPathPrefix
+                getRecyclerAdapter()?.updateDirs(dirsToShow)
             }
         }
 

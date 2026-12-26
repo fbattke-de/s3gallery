@@ -140,7 +140,8 @@ class DirectoryAdapter(
     private var showMediaCount = config.showFolderMediaCount
     private var folderStyle = config.folderStyle
     private var limitFolderTitle = config.limitFolderTitle
-    var directorySorting = config.directorySorting
+    /** the folder whose subfolders are shown, empty on the top level */
+    var currentPath = ""
     var dateFormat = config.dateFormat
     var timeFormat = activity.getTimeFormat()
 
@@ -250,8 +251,14 @@ class DirectoryAdapter(
             notifyDataSetChanged()
 
             val reorderedFoldersList = dirs.map { it.path }
-            config.customFoldersOrder = TextUtils.join("|||", reorderedFoldersList)
-            config.directorySorting = SORT_BY_CUSTOM
+            // keep the order of the folders on other levels
+            val otherFolders = config.customFoldersOrder.split("|||").filter { it.isNotEmpty() } - reorderedFoldersList.toSet()
+            config.customFoldersOrder = TextUtils.join("|||", otherFolders + reorderedFoldersList)
+            if (config.hasFolderDirectorySorting(currentPath)) {
+                config.saveFolderDirectorySorting(currentPath, SORT_BY_CUSTOM)
+            } else {
+                config.directorySorting = SORT_BY_CUSTOM
+            }
         }
 
         isDragAndDropping = false
@@ -998,7 +1005,7 @@ class DirectoryAdapter(
         swipeRefreshLayout?.isEnabled = activity.config.enablePullToRefresh
     }
 
-    override fun onChange(position: Int) = dirs.getOrNull(position)?.getBubbleText(directorySorting, activity, dateFormat, timeFormat) ?: ""
+    override fun onChange(position: Int) = dirs.getOrNull(position)?.getBubbleText(config.getFolderDirectorySorting(currentPath), activity, dateFormat, timeFormat) ?: ""
 
     private fun bindItem(view: View): DirectoryItemBinding {
         return when {

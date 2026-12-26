@@ -254,6 +254,8 @@ class PickDirectoryDialog(
                 openedSubfolders.add(path)
                 gotDirectories(allDirectories)
             }
+        }.apply {
+            currentPath = currentPathPrefix
         }
 
         val scrollHorizontally = activity.config.scrollHorizontally && isGridViewType

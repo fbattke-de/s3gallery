@@ -82,6 +82,7 @@ import org.fossify.gallery.R
 import org.fossify.gallery.asynctasks.GetMediaAsynctask
 import org.fossify.gallery.databases.GalleryDatabase
 import org.fossify.gallery.helpers.Config
+import org.fossify.gallery.helpers.DirectoryDates
 import org.fossify.gallery.helpers.GROUP_BY_DATE_TAKEN_DAILY
 import org.fossify.gallery.helpers.GROUP_BY_DATE_TAKEN_MONTHLY
 import org.fossify.gallery.helpers.GROUP_BY_LAST_MODIFIED_DAILY
@@ -104,6 +105,7 @@ import org.fossify.gallery.helpers.TYPE_PORTRAITS
 import org.fossify.gallery.helpers.TYPE_RAWS
 import org.fossify.gallery.helpers.TYPE_SVGS
 import org.fossify.gallery.helpers.TYPE_VIDEOS
+import org.fossify.gallery.helpers.withSortValuesFor
 import org.fossify.gallery.interfaces.DateTakensDao
 import org.fossify.gallery.interfaces.DirectoryDao
 import org.fossify.gallery.interfaces.FavoritesDao
@@ -187,9 +189,17 @@ fun Context.movePinnedDirectoriesToFront(dirs: ArrayList<Directory>): ArrayList<
 }
 
 @Suppress("UNCHECKED_CAST")
-fun Context.getSortedDirectories(source: ArrayList<Directory>): ArrayList<Directory> {
-    val sorting = config.directorySorting
-    val dirs = source.clone() as ArrayList<Directory>
+fun Context.getSortedDirectories(
+    source: ArrayList<Directory>,
+    parentPath: String = "",
+    allDirs: List<Directory> = source
+): ArrayList<Directory> {
+    val sorting = config.getFolderDirectorySorting(parentPath)
+    val dirs = if (config.hasFolderDirectorySorting(parentPath)) {
+        source.withSortValuesFor(sorting, allDirs)
+    } else {
+        source.clone() as ArrayList<Directory>
+    }
 
     if (sorting and SORT_BY_RANDOM != 0) {
         dirs.shuffle()
@@ -284,7 +294,7 @@ fun Context.getDirsToShow(
         localDirs.isEmpty() || currentPathPrefix.isS3Path() -> emptyList()
         else -> getLocalDirsToShow(ArrayList(localDirs), allDirs, currentPathPrefix)
     }
-    return getSortedDirectories(ArrayList(localDirsToShow + s3DirsToShow))
+    return getSortedDirectories(ArrayList(localDirsToShow + s3DirsToShow), currentPathPrefix, dirs)
 }
 
 private fun Context.getLocalDirsToShow(
@@ -316,7 +326,7 @@ private fun Context.getLocalDirsToShow(
             }
         }
 
-        getSortedDirectories(parentDirs)
+        getSortedDirectories(parentDirs, currentPathPrefix, dirs)
     } else {
         dirs.forEach { it.subfoldersMediaCount = it.mediaCnt }
         dirs
@@ -1322,6 +1332,7 @@ fun Context.createDirectoryFromMedia(
     val size = if (getProperFileSize) curMedia.sumByLong { it.size } else 0L
     val mediaTypes = curMedia.getDirMediaTypes()
     val count = curMedia.size
+    DirectoryDates.remember(path, curMedia)
     val sortValue = getDirectorySortingValue(curMedia, path, dirName, size, count)
     return Directory(
         id = null,
@@ -1375,12 +1386,11 @@ fun Context.getDirectorySortingValue(
 fun Context.getS3Directories(): List<Directory> {
     val albumCovers = config.parseAlbumCovers()
     val includedFolders = config.includedFolders
-    val getProperFileSize = config.directorySorting and SORT_BY_SIZE != 0
     val favorites = getS3FavoritePaths()
     return S3Library.folders().mapNotNull { folder ->
         val media = getS3Media(folder, favorites)
         if (media.isEmpty()) return@mapNotNull null
-        createDirectoryFromMedia(folder, media, albumCovers, "", includedFolders, getProperFileSize, ArrayList())
+        createDirectoryFromMedia(folder, media, albumCovers, "", includedFolders, getProperFileSize = true, ArrayList())
     }
 }
 
@@ -1410,18 +1420,19 @@ fun Context.updateDirectoryPath(path: String) {
     val noMediaFolders = getNoMediaFoldersSync()
 
     val sorting = config.getFolderSorting(path)
+    val directorySorting = config.getDirectorySortingsAround(path)
     val grouping = config.getFolderGrouping(path)
-    val getProperDateTaken = config.directorySorting and SORT_BY_DATE_TAKEN != 0
+    val getProperDateTaken = directorySorting and SORT_BY_DATE_TAKEN != 0
             || sorting and SORT_BY_DATE_TAKEN != 0
             || grouping and GROUP_BY_DATE_TAKEN_DAILY != 0
             || grouping and GROUP_BY_DATE_TAKEN_MONTHLY != 0
 
-    val getProperLastModified = config.directorySorting and SORT_BY_DATE_MODIFIED != 0
+    val getProperLastModified = directorySorting and SORT_BY_DATE_MODIFIED != 0
             || sorting and SORT_BY_DATE_MODIFIED != 0
             || grouping and GROUP_BY_LAST_MODIFIED_DAILY != 0
             || grouping and GROUP_BY_LAST_MODIFIED_MONTHLY != 0
 
-    val getProperFileSize = config.directorySorting and SORT_BY_SIZE != 0
+    val getProperFileSize = directorySorting and SORT_BY_SIZE != 0
 
     val lastModifieds = if (getProperLastModified) {
         mediaFetcher.getFolderLastModifieds(path)

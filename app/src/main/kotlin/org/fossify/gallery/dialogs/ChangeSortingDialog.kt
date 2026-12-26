@@ -37,7 +37,7 @@ class ChangeSortingDialog(
 
     init {
         currSorting = if (isDirectorySorting) {
-            config.directorySorting
+            config.getFolderDirectorySorting(pathToUse)
         } else {
             config.getFolderSorting(pathToUse)
         }
@@ -57,7 +57,11 @@ class ChangeSortingDialog(
             sortingDialogNumericSorting.isChecked = currSorting and SORT_USE_NUMERIC_VALUE != 0
 
             sortingDialogUseForThisFolder.beVisibleIf(showFolderCheckbox)
-            sortingDialogUseForThisFolder.isChecked = config.hasCustomSorting(pathToUse)
+            sortingDialogUseForThisFolder.isChecked = if (isDirectorySorting) {
+                config.hasFolderDirectorySorting(pathToUse)
+            } else {
+                config.hasCustomSorting(pathToUse)
+            }
             sortingDialogBottomNote.beVisibleIf(!isDirectorySorting)
             sortingDialogRadioCustom.beVisibleIf(isDirectorySorting)
         }
@@ -71,9 +75,19 @@ class ChangeSortingDialog(
 
         setupSortRadio()
         setupOrderRadio()
+
+        // without its own order the folder gets the global one, so show that instead of making this one global
+        if (isDirectorySorting && config.hasFolderDirectorySorting(pathToUse)) {
+            binding.sortingDialogUseForThisFolder.setOnCheckedChangeListener { _, isChecked ->
+                val sorting = if (isChecked) currSorting else config.directorySorting
+                setupSortRadio(sorting)
+                setupOrderRadio(sorting)
+                binding.sortingDialogNumericSorting.isChecked = sorting and SORT_USE_NUMERIC_VALUE != 0
+            }
+        }
     }
 
-    private fun setupSortRadio() {
+    private fun setupSortRadio(sorting: Int = currSorting) {
         val sortingRadio = binding.sortingDialogRadioSorting
         sortingRadio.setOnCheckedChangeListener { _, checkedId ->
             val isSortingByNameOrPath =
@@ -95,22 +109,22 @@ class ChangeSortingDialog(
         }
 
         val sortBtn = when {
-            currSorting and SORT_BY_PATH != 0 -> binding.sortingDialogRadioPath
-            currSorting and SORT_BY_SIZE != 0 -> binding.sortingDialogRadioSize
-            currSorting and SORT_BY_COUNT != 0 -> binding.sortingDialogRadioNumberOfItems
-            currSorting and SORT_BY_DATE_MODIFIED != 0 -> binding.sortingDialogRadioLastModified
-            currSorting and SORT_BY_DATE_TAKEN != 0 -> binding.sortingDialogRadioDateTaken
-            currSorting and SORT_BY_RANDOM != 0 -> binding.sortingDialogRadioRandom
-            currSorting and SORT_BY_CUSTOM != 0 -> binding.sortingDialogRadioCustom
+            sorting and SORT_BY_PATH != 0 -> binding.sortingDialogRadioPath
+            sorting and SORT_BY_SIZE != 0 -> binding.sortingDialogRadioSize
+            sorting and SORT_BY_COUNT != 0 -> binding.sortingDialogRadioNumberOfItems
+            sorting and SORT_BY_DATE_MODIFIED != 0 -> binding.sortingDialogRadioLastModified
+            sorting and SORT_BY_DATE_TAKEN != 0 -> binding.sortingDialogRadioDateTaken
+            sorting and SORT_BY_RANDOM != 0 -> binding.sortingDialogRadioRandom
+            sorting and SORT_BY_CUSTOM != 0 -> binding.sortingDialogRadioCustom
             else -> binding.sortingDialogRadioName
         }
         sortBtn.isChecked = true
     }
 
-    private fun setupOrderRadio() {
+    private fun setupOrderRadio(sorting: Int = currSorting) {
         var orderBtn = binding.sortingDialogRadioAscending
 
-        if (currSorting and SORT_DESCENDING != 0) {
+        if (sorting and SORT_DESCENDING != 0) {
             orderBtn = binding.sortingDialogRadioDescending
         }
         orderBtn.isChecked = true
@@ -138,7 +152,12 @@ class ChangeSortingDialog(
         }
 
         if (isDirectorySorting) {
-            config.directorySorting = sorting
+            if (binding.sortingDialogUseForThisFolder.isChecked) {
+                config.saveFolderDirectorySorting(pathToUse, sorting)
+            } else {
+                config.removeFolderDirectorySorting(pathToUse)
+                config.directorySorting = sorting
+            }
         } else {
             if (binding.sortingDialogUseForThisFolder.isChecked) {
                 config.saveCustomSorting(pathToUse, sorting)
