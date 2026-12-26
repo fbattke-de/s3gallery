@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="s3_library">S3 library</string>
+    <string name="s3_import_config">Import rclone.conf</string>
+    <string name="s3_import_config_hint">Copy the rclone.conf of your PC to the phone, ideally with a read-only key. It is stored inside the app and never exported.</string>
+    <string name="s3_config_password">Password of the rclone.conf</string>
+    <string name="s3_choose_remote">Which remote holds the photos?</string>
+    <string name="s3_library_path">Library</string>
+    <string name="s3_library_path_hint">rclone path of the folder that contains .s3gallery</string>
+    <string name="s3_not_connected">Not connected</string>
+    <string name="s3_connecting">Connecting…</string>
+    <string name="s3_no_remotes">The file contains no usable remote</string>
+    <string name="s3_status">Status</string>
+    <string name="s3_status_updating">Looking for changes…</string>
+    <string name="s3_status_text">%1$d photos and videos, updated %2$s\nThumbnails: %3$d of %4$d packs on the phone</string>
+    <string name="s3_status_error">Last update failed: %s</string>
+    <string name="s3_only_unmetered">Load all thumbnails in advance only on Wi-Fi</string>
+    <string name="s3_cache_limit">Space for opened photos</string>
+    <string name="s3_cache_clear">Delete opened photos from the phone</string>
+    <string name="s3_check">Check connection</string>
+    <string name="s3_check_ok">Connection and decryption work.\n\n%1$s entries in the library, for example:\n%2$s</string>
+    <string name="s3_check_index">The index was found, so the photos show up in the gallery.</string>
+    <string name="s3_check_no_index">There is no index on S3 yet. Create it on the PC, sync it, then tap Status.</string>
+    <string name="s3_check_failed">It does not work yet:\n\n%s</string>
+    <string name="s3_disconnect">Disconnect</string>
+    <string name="s3_disconnect_question">Remove the access data, thumbnails and opened photos from this phone? Nothing changes on S3.</string>
+    <string name="s3_loading_originals">Loading the originals</string>
+    <string name="s3_photo_failed">The photo could not be loaded.\n%s</string>
+</resources>

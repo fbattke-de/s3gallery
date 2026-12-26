@@ -10,11 +10,14 @@ import com.bumptech.glide.module.AppGlideModule
 import com.caverock.androidsvg.SVG
 
 import java.io.InputStream
+import org.fossify.gallery.s3.S3Thumbnail
+import org.fossify.gallery.s3.S3ThumbnailLoader
 
 @GlideModule
 class SvgModule : AppGlideModule() {
     override fun registerComponents(context: Context, glide: Glide, registry: Registry) {
         registry.register(SVG::class.java, PictureDrawable::class.java, SvgDrawableTranscoder()).append(InputStream::class.java, SVG::class.java, SvgDecoder())
+        registry.append(S3Thumbnail::class.java, InputStream::class.java, S3ThumbnailLoader.Factory())
     }
 
     override fun isManifestParsingEnabled() = false

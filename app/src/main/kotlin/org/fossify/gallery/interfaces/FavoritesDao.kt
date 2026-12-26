@@ -17,6 +17,10 @@ interface FavoritesDao {
     @Query("SELECT favorites.full_path FROM favorites INNER JOIN media ON favorites.full_path = media.full_path WHERE media.deleted_ts = 0")
     fun getValidFavoritePaths(): List<String>
 
+    // files on S3 are not in the media table
+    @Query("SELECT full_path FROM favorites WHERE substr(full_path, 1, length(:prefix)) = :prefix")
+    fun getFavoritePathsBelow(prefix: String): List<String>
+
     @Query("SELECT id FROM favorites WHERE full_path = :path COLLATE NOCASE")
     fun isFavorite(path: String): Boolean
 

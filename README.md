@@ -1,39 +1,41 @@
-# Fossify Gallery
+# S3 Gallery
 
-<img alt="Logo" src="graphics/icon.webp" width="120" />
+A fork of [Fossify Gallery](https://github.com/FossifyOrg/Gallery) for Android that also shows a photo library stored on
+S3, encrypted with [rclone](https://rclone.org) crypt. No server is needed: the phone reads from the bucket and decrypts
+the photos itself.
 
-<a href='https://play.google.com/store/apps/details?id=org.fossify.gallery'><img alt='Get it on Google Play' src='https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png' height=80/></a> <a href="https://f-droid.org/en/packages/org.fossify.gallery/"><img src="https://fdroid.gitlab.io/artwork/badge/get-it-on-en.svg" alt="Get it on F-Droid" height=80/></a> <a href="https://apt.izzysoft.de/fdroid/index/apk/org.fossify.gallery"><img src="https://gitlab.com/IzzyOnDroid/repo/-/raw/master/assets/IzzyOnDroid.png" alt="Get it on IzzyOnDroid" height=80/></a>
+This is an unofficial fork, not made or supported by the Fossify project. Please report problems with it here, not there.
 
-Unleash memories, not personal data. Fossify Gallery is the ultimate photo and video app that's as powerful as it is private. No ads, no unnecessary permissions – just a seamless experience tailored for you.
+## What is different from Fossify Gallery
 
-**🖼️ PHOTO EDITING AT YOUR FINGERTIPS:**  
-Enhance your photos with our basic yet powerful photo editor. Crop, resize, rotate, flip, draw, and apply stunning filters, all without compromising your privacy. Take control of your memories like never before.
+- The S3 library appears as a folder next to the albums on the phone, with the same subfolders as on the computer.
+- Thumbnails are kept on the phone, so browsing stays fast. Photos are loaded when you open them, videos are streamed.
+- Search also finds S3 photos by folder and place.
+- Sharing, copying and "Open with" download the original first.
+- The S3 library is read-only: the app never changes or deletes anything on S3.
+- The app needs the internet permission, which Fossify Gallery does not have. It is only used for the S3 library.
 
-**🌐 PRIVACY FIRST, ALWAYS:**  
-Your privacy matters. Ditch the data-hungry giants. Fossify Gallery puts you in control. Strip away EXIF metadata like GPS coordinates and camera details, keeping your memories yours, and yours alone.
+Everything else works as in the original, see [its README](README.fossify.md).
 
-**🔒 SUPERIOR SECURITY:**  
-Lock down your memories with pin, pattern, or fingerprint protection. Secure specific photos, videos, or the entire app – you decide who gets access. Peace of mind, guaranteed.
+## Set up
 
-**🔄 RECOVER WITH EASE:**  
-Breathe easy, accidents happen! Fossify Gallery's built-in recycle bin lets you recover deleted photos and videos in seconds. No more lost treasures, just pure relief.
+1. On your computer, create the index with [s3gallery-index](https://github.com/fbattke-de/s3gallery-index) and upload
+   the library with `rclone sync`.
+2. Copy your `rclone.conf` to the phone, ideally one with a read-only S3 key.
+3. In the app, open Settings, then "S3 library", import the file and choose the crypt remote.
+4. Delete the copied `rclone.conf` from the phone's storage. The app keeps its own copy in its private storage and
+   leaves it out of exported settings.
 
-**🎨 YOUR GALLERY, YOUR STYLE:**  
-Customize the look, feel, and functionality to match your style. From UI themes to function buttons, Fossify Gallery gives you the creative freedom you crave.
+## Build
 
-**📷 UNIVERSAL FORMAT FREEDOM:**  
-JPEG, JPEG XL, PNG, MP4, MKV, RAW, SVG, GIF, AVIF, videos, and more – we've got your memories covered, in any format you choose. No restrictions, just limitless possibilities.
+You need a JDK, the Android SDK and NDK (with `ANDROID_HOME` set), and [Go](https://go.dev/dl/) 1.27.5 or newer.
 
-**✨ MATERIAL DESIGN WITH DYNAMIC THEMES:**  
-Experience the beauty of intuitive material design with dynamic themes. Want more? Dive into custom themes and make your gallery truly unique.
+    s3/build-aar.sh                    # the part of rclone inside the app
+    ./gradlew assembleFossDebug
 
-➡️ Explore more Fossify apps: https://www.fossify.org<br>
-➡️ Open-Source Code: https://www.github.com/FossifyOrg<br>
-➡️ Join the community on Reddit: https://www.reddit.com/r/Fossify<br>
-➡️ Connect on Telegram: https://t.me/Fossify
+This builds for 64-bit ARM phones (Android 8 or newer). The S3 code is in `s3/` and
+`app/src/main/kotlin/org/fossify/gallery/s3/`.
 
-<div align="center">
-<img alt="App image" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1_en-US.png" width="30%">
-<img alt="App image" src="fastlane/metadata/android/en-US/images/phoneScreenshots/2_en-US.png" width="30%">
-<img alt="App image" src="fastlane/metadata/android/en-US/images/phoneScreenshots/3_en-US.png" width="30%">
-</div>
+## License
+
+[GPL-3.0](LICENSE), like Fossify Gallery. Contains [rclone](https://github.com/rclone/rclone) (MIT).

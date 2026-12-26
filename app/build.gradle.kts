@@ -1,7 +1,16 @@
+import com.android.build.api.instrumentation.AsmClassVisitorFactory
+import com.android.build.api.instrumentation.ClassContext
+import com.android.build.api.instrumentation.ClassData
+import com.android.build.api.instrumentation.FramesComputationMode
+import com.android.build.api.instrumentation.InstrumentationParameters
+import com.android.build.api.instrumentation.InstrumentationScope
 import com.android.build.api.variant.FilterConfiguration
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.jetbrains.kotlin.konan.properties.Properties
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
 import java.io.FileInputStream
 
 plugins {
@@ -27,6 +36,51 @@ val baseVersionCode = project.property("VERSION_CODE").toString().toInt()
 val abiCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86" to 3, "x86_64" to 4)
 val abiSplits = providers.gradleProperty("ABI_SPLITS").map(String::toBoolean).getOrElse(false)
 
+/**
+ * Fossify Commons takes every app whose id does not start with "org.fossify." for a fake: it shows a
+ * warning, blocks the color settings after some starts and, worse, skips the dialogs for the access
+ * to files on newer Android versions, so that deleting and renaming fail. This fork has its own id,
+ * so the classes with these checks get its prefix instead. Nothing else in Commons is changed.
+ */
+abstract class CommonsAppIdFactory : AsmClassVisitorFactory<InstrumentationParameters.None> {
+    override fun isInstrumentable(classData: ClassData) = classData.className in setOf(
+        "org.fossify.commons.activities.BaseSimpleActivity",
+        "org.fossify.commons.activities.CustomizationActivity",
+        "org.fossify.commons.compose.extensions.ActivityExtensionsKt",
+    )
+
+    override fun createClassVisitor(classContext: ClassContext, nextClassVisitor: ClassVisitor): ClassVisitor {
+        return CommonsAppIdVisitor(classContext.currentClassData.className, nextClassVisitor)
+    }
+}
+
+class CommonsAppIdVisitor(private val className: String, next: ClassVisitor) : ClassVisitor(Opcodes.ASM9, next) {
+    private val replacements = mapOf(
+        "org.fossify." to "de.florib.",
+        "org.fossify" to "de.florib",
+        "yfissof" to "birolf", // Commons turns it around
+    )
+    private var isChanged = false
+
+    override fun visitMethod(
+        access: Int, name: String?, descriptor: String?, signature: String?, exceptions: Array<out String>?
+    ): MethodVisitor {
+        val next = super.visitMethod(access, name, descriptor, signature, exceptions)
+        return object : MethodVisitor(Opcodes.ASM9, next) {
+            override fun visitLdcInsn(value: Any?) {
+                val replacement = replacements[value]
+                if (replacement != null) isChanged = true
+                super.visitLdcInsn(replacement ?: value)
+            }
+        }
+    }
+
+    override fun visitEnd() {
+        check(isChanged) { "The app id is no longer checked in $className, adapt CommonsAppIdFactory" }
+        super.visitEnd()
+    }
+}
+
 base {
     archivesName = "gallery-$baseVersionCode"
 }
@@ -40,6 +94,12 @@ android {
         targetSdk = project.libs.versions.app.build.targetSDK.get().toInt()
         versionName = project.property("VERSION_NAME").toString()
         versionCode = baseVersionCode
+        // without the suffix of debug builds, as Commons expects it
+        manifestPlaceholders["launcherPackage"] = project.property("APP_ID").toString()
+        ndk {
+            // rclone is large, the PC emulator needs the second one: -PABIS=arm64-v8a,x86_64
+            abiFilters += providers.gradleProperty("ABIS").getOrElse("arm64-v8a").split(",")
+        }
     }
 
     signingConfigs {
@@ -125,7 +185,7 @@ android {
         )
     }
 
-    namespace = project.property("APP_ID").toString()
+    namespace = project.property("APP_NAMESPACE").toString()
 
     lint {
         checkReleaseBuilds = false
@@ -145,6 +205,13 @@ android {
         language {
             enableSplit = false
         }
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.instrumentation.transformClassesWith(CommonsAppIdFactory::class.java, InstrumentationScope.ALL) {}
+        variant.instrumentation.setAsmFramesComputationMode(FramesComputationMode.COPY_FRAMES)
     }
 }
 
@@ -174,6 +241,7 @@ detekt {
 }
 
 dependencies {
+    implementation(files("libs/rclonecore.aar")) // built by s3/build-aar.sh
     implementation(libs.fossify.commons)
     implementation(libs.androidx.print)
     implementation(libs.android.image.cropper)

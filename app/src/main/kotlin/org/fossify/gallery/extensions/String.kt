@@ -4,6 +4,7 @@ import android.os.Environment
 import org.fossify.commons.extensions.isExternalStorageManager
 import org.fossify.commons.helpers.NOMEDIA
 import org.fossify.commons.helpers.isRPlus
+import org.fossify.gallery.s3.isS3Path
 import java.io.File
 import java.io.IOException
 import java.util.Locale
@@ -21,6 +22,11 @@ fun String.shouldFolderBeVisible(
 ): Boolean {
     if (isEmpty()) {
         return false
+    }
+
+    // hidden folders are not in the index, and there is nothing to look up on the phone
+    if (isS3Path()) {
+        return !isThisOrParentExcluded(excludedPaths)
     }
 
     val file = File(this)
@@ -84,6 +90,9 @@ fun String.shouldFolderBeVisible(
 
 // recognize /sdcard/DCIM as the same folder as /storage/emulated/0/DCIM
 fun String.getDistinctPath(): String {
+    // S3 distinguishes upper and lower case, and there is only one way to write these paths
+    if (isS3Path()) return this
+
     return try {
         File(this).canonicalPath.lowercase(Locale.getDefault())
     } catch (e: IOException) {

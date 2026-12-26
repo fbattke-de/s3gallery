@@ -112,6 +112,11 @@ import org.fossify.gallery.models.ThumbnailItem
 import org.fossify.gallery.models.ThumbnailSection
 import java.io.File
 import java.io.IOException
+import org.fossify.gallery.s3.S3Library
+import org.fossify.gallery.s3.isS3
+import org.fossify.gallery.s3.isS3Path
+import org.fossify.gallery.s3.matchesSearch
+import org.fossify.gallery.s3.withOriginals
 
 class MediaActivity : SimpleActivity(), MediaOperationsListener {
     override var isSearchBarEnabled = true
@@ -163,7 +168,10 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             mAllowPickingMultiple = getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
         }
 
-        binding.mediaRefreshLayout.setOnRefreshListener { getMedia() }
+        binding.mediaRefreshLayout.setOnRefreshListener {
+            if (mPath.isS3Path()) S3Library.refresh(force = true)
+            getMedia()
+        }
         try {
             mPath = intent.getStringExtra(DIRECTORY) ?: ""
         } catch (e: Exception) {
@@ -343,7 +351,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             findItem(R.id.open_camera).isVisible = mShowAll
             findItem(R.id.about).isVisible = mShowAll
             findItem(R.id.create_new_folder).isVisible =
-                !mShowAll && mPath != RECYCLE_BIN && mPath != FAVORITES
+                !mShowAll && mPath != RECYCLE_BIN && mPath != FAVORITES && !mPath.isS3Path()
             findItem(R.id.open_recycle_bin).isVisible = config.useRecycleBin && mPath != RECYCLE_BIN
 
             findItem(R.id.temporarily_show_hidden).isVisible = !config.shouldShowHidden
@@ -435,7 +443,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         ensureBackgroundThread {
             try {
                 val filtered = mMedia
-                    .filter { it is Medium && it.name.contains(text, true) } as ArrayList
+                    .filter { it is Medium && it.matchesSearch(text) } as ArrayList
                 filtered.sortBy { it is Medium && !it.name.startsWith(text, true) }
                 val grouped = MediaFetcher(applicationContext).groupMedia(
                     media = filtered as ArrayList<Medium>, path = mPath
@@ -640,7 +648,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     }
 
     private fun deleteDirectoryIfEmpty() {
-        if (config.deleteEmptyFolders) {
+        if (config.deleteEmptyFolders && !mPath.isS3Path()) {
             val fileDirItem = FileDirItem(mPath, mPath.getFilenameFromPath(), true)
             if (!fileDirItem.isDownloadsFolder() && fileDirItem.isDirectory) {
                 ensureBackgroundThread {
@@ -696,7 +704,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
                     gotMedia(newMedia, false)
 
                     // remove cached files that are no longer valid for whatever reason
-                    val newPaths = newMedia.mapNotNull { it as? Medium }.map { it.path }
+                    val newPaths = newMedia.mapNotNull { it as? Medium }.map { it.path }.toHashSet()
                     oldMedia
                         .mapNotNull { it as? Medium }
                         .filter { !newPaths.contains(it.path) }
@@ -928,6 +936,12 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
     private fun isSetWallpaperIntent() = intent.getBooleanExtra(SET_WALLPAPER_INTENT, false)
 
     private fun itemClicked(path: String) {
+        val handsOverFile = mIsGetImageIntent || mIsGetVideoIntent || mIsGetAnyIntent || isSetWallpaperIntent()
+        if (handsOverFile && path.isS3Path() && !S3Library.hasOriginal(path)) {
+            withOriginals(listOf(path)) { itemClicked(path) }
+            return
+        }
+
         hideKeyboard()
         if (isSetWallpaperIntent()) {
             toast(R.string.setting_wallpaper)
@@ -972,7 +986,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
             }
 
             when (config.videoPlayerType) {
-                VIDEO_PLAYER_SYSTEM -> openSystemDefaultPlayer(path)
+                VIDEO_PLAYER_SYSTEM -> withOriginals(listOf(path)) { openSystemDefaultPlayer(path) }
                 VIDEO_PLAYER_APP -> if (config.gestureVideoPlayer) launchGesturePlayer(path) else openInViewPager(path)
                 else -> openInViewPager(path) // unreachable by design
             }
@@ -1024,7 +1038,7 @@ class MediaActivity : SimpleActivity(), MediaOperationsListener {
         mLatestMediaDateId = getLatestMediaByDateId()
         if (!isFromCache) {
             val mediaToInsert = mMedia
-                .filter { it is Medium && it.deletedTS == 0L }.map { it as Medium }
+                .filter { it is Medium && it.deletedTS == 0L && !it.isS3() }.map { it as Medium }
             Thread {
                 try {
                     mediaDB.insertAll(mediaToInsert)

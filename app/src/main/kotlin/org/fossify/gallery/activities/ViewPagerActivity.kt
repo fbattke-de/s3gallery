@@ -18,6 +18,7 @@ import android.content.pm.ShortcutManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Point
 import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.os.Handler
@@ -78,6 +79,7 @@ import org.fossify.commons.extensions.recycleBinPath
 import org.fossify.commons.extensions.rescanPaths
 import org.fossify.commons.extensions.scanPathRecursively
 import org.fossify.commons.extensions.showErrorToast
+import org.fossify.commons.extensions.showLocationOnMap
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.extensions.tryGenericMimeType
 import org.fossify.commons.extensions.updateBrightness
@@ -182,6 +184,12 @@ import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
 import java.io.File
 import kotlin.math.min
+import org.fossify.gallery.s3.S3Library
+import org.fossify.gallery.s3.doesMediaPathExist
+import org.fossify.gallery.s3.hideItems
+import org.fossify.gallery.s3.isS3
+import org.fossify.gallery.s3.isS3Path
+import org.fossify.gallery.s3.withOriginals
 
 @Suppress("UNCHECKED_CAST")
 class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, ViewPagerFragment.FragmentListener {
@@ -318,6 +326,13 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
                 findItem(R.id.menu_restore_file).isVisible = currentMedium.path.startsWith(recycleBinPath)
                 findItem(R.id.menu_create_shortcut).isVisible = true
                 findItem(R.id.menu_change_orientation).isVisible = rotationDegrees == 0 && visibleBottomActions and BOTTOM_ACTION_CHANGE_ORIENTATION == 0
+                if (currentMedium.isS3()) {
+                    hideItems(
+                        R.id.menu_edit, R.id.menu_rename, R.id.menu_move_to, R.id.menu_resize, R.id.menu_hide, R.id.menu_unhide,
+                        R.id.menu_delete, R.id.menu_save_as, R.id.menu_create_shortcut
+                    )
+                }
+
                 findItem(R.id.menu_rotate).setShowAsAction(
                     if (rotationDegrees != 0) {
                         MenuItem.SHOW_AS_ACTION_ALWAYS
@@ -347,20 +362,20 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             }
 
             when (menuItem.itemId) {
-                R.id.menu_set_as -> setAs(getCurrentPath())
+                R.id.menu_set_as -> withOriginal { setAs(it) }
                 R.id.menu_slideshow -> initSlideshow()
-                R.id.menu_copy_to -> checkMediaManagementAndCopy(true)
+                R.id.menu_copy_to -> withOriginal { checkMediaManagementAndCopy(true) }
                 R.id.menu_move_to -> moveFileTo()
-                R.id.menu_open_with -> openPath(getCurrentPath(), true)
+                R.id.menu_open_with -> withOriginal { openPath(it, true) }
                 R.id.menu_hide -> toggleFileVisibility(true)
                 R.id.menu_unhide -> toggleFileVisibility(false)
-                R.id.menu_share -> shareMediumPath(getCurrentPath())
+                R.id.menu_share -> withOriginal { shareMediumPath(it) }
                 R.id.menu_delete -> checkDeleteConfirmation()
                 R.id.menu_rename -> checkMediaManagementAndRename()
-                R.id.menu_print -> printFile()
+                R.id.menu_print -> withOriginal { printFile() }
                 R.id.menu_edit -> openEditor(getCurrentPath())
-                R.id.menu_properties -> showProperties()
-                R.id.menu_show_on_map -> showFileOnMap(getCurrentPath())
+                R.id.menu_properties -> withOriginal { showProperties() }
+                R.id.menu_show_on_map -> showOnMap()
                 R.id.menu_rotate_right -> rotateImage(90)
                 R.id.menu_rotate_left -> rotateImage(-90)
                 R.id.menu_rotate_one_eighty -> rotateImage(180)
@@ -375,7 +390,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
                 R.id.menu_create_shortcut -> createShortcut()
                 R.id.menu_resize -> resizeImage()
                 R.id.menu_settings -> launchSettings()
-                R.id.menu_copy_to_clipboard -> copyImageToClipboard()
+                R.id.menu_copy_to_clipboard -> withOriginal { copyImageToClipboard() }
                 else -> return@setOnMenuItemClickListener false
             }
             return@setOnMenuItemClickListener true
@@ -451,7 +466,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
             return
         }
 
-        if (!getDoesFilePathExist(mPath) && getPortraitPath() == "") {
+        if (!doesMediaPathExist(mPath) && getPortraitPath() == "") {
             finish()
             return
         }
@@ -960,7 +975,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         binding.bottomActions.bottomShare.beVisibleIf(visibleBottomActions and BOTTOM_ACTION_SHARE != 0)
         binding.bottomActions.bottomShare.setOnLongClickListener { toast(org.fossify.commons.R.string.share); true }
         binding.bottomActions.bottomShare.setOnClickListener {
-            shareMediumPath(getCurrentPath())
+            withOriginal { shareMediumPath(it) }
         }
 
         binding.bottomActions.bottomDelete.beVisibleIf(visibleBottomActions and BOTTOM_ACTION_DELETE != 0)
@@ -979,7 +994,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         binding.bottomActions.bottomProperties.beVisibleIf(visibleBottomActions and BOTTOM_ACTION_PROPERTIES != 0)
         binding.bottomActions.bottomProperties.setOnLongClickListener { toast(org.fossify.commons.R.string.properties); true }
         binding.bottomActions.bottomProperties.setOnClickListener {
-            showProperties()
+            withOriginal { showProperties() }
         }
 
         binding.bottomActions.bottomChangeOrientation.beVisibleIf(visibleBottomActions and BOTTOM_ACTION_CHANGE_ORIENTATION != 0)
@@ -1004,7 +1019,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         binding.bottomActions.bottomShowOnMap.beVisibleIf(visibleBottomActions and BOTTOM_ACTION_SHOW_ON_MAP != 0)
         binding.bottomActions.bottomShowOnMap.setOnLongClickListener { toast(R.string.show_on_map); true }
         binding.bottomActions.bottomShowOnMap.setOnClickListener {
-            showFileOnMap(getCurrentPath())
+            showOnMap()
         }
 
         binding.bottomActions.bottomToggleFileVisibility.beVisibleIf(visibleBottomActions and BOTTOM_ACTION_TOGGLE_VISIBILITY != 0)
@@ -1029,13 +1044,13 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         binding.bottomActions.bottomSetAs.beVisibleIf(visibleBottomActions and BOTTOM_ACTION_SET_AS != 0)
         binding.bottomActions.bottomSetAs.setOnLongClickListener { toast(org.fossify.commons.R.string.set_as); true }
         binding.bottomActions.bottomSetAs.setOnClickListener {
-            setAs(getCurrentPath())
+            withOriginal { setAs(it) }
         }
 
         binding.bottomActions.bottomCopy.beVisibleIf(visibleBottomActions and BOTTOM_ACTION_COPY != 0)
         binding.bottomActions.bottomCopy.setOnLongClickListener { toast(org.fossify.commons.R.string.copy); true }
         binding.bottomActions.bottomCopy.setOnClickListener {
-            checkMediaManagementAndCopy(true)
+            withOriginal { checkMediaManagementAndCopy(true) }
         }
 
         binding.bottomActions.bottomMove.beVisibleIf(visibleBottomActions and BOTTOM_ACTION_MOVE != 0)
@@ -1049,11 +1064,38 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
         binding.bottomActions.bottomResize.setOnClickListener {
             resizeImage()
         }
+
+        updateBottomActionIcons(currentMedium)
+    }
+
+    private fun withOriginal(action: (path: String) -> Unit) {
+        val path = getCurrentPath()
+        withOriginals(listOf(path)) { action(path) }
+    }
+
+    private fun showOnMap() {
+        val item = S3Library.findOrNull(getCurrentPath())
+        when {
+            item == null || !getCurrentPath().isS3Path() -> showFileOnMap(getCurrentPath())
+            item.hasLocation -> showLocationOnMap("${item.latitude}, ${item.longitude}")
+            else -> toast(R.string.unknown_location)
+        }
     }
 
     private fun updateBottomActionIcons(medium: Medium?) {
         if (medium == null) {
             return
+        }
+
+        val isOnS3 = medium.isS3()
+        val visibleBottomActions = if (config.bottomActions) config.visibleBottomActions else 0
+        binding.bottomActions.apply {
+            bottomEdit.beVisibleIf(!isOnS3 && visibleBottomActions and BOTTOM_ACTION_EDIT != 0 && !medium.isSVG())
+            bottomDelete.beVisibleIf(!isOnS3 && visibleBottomActions and BOTTOM_ACTION_DELETE != 0)
+            bottomToggleFileVisibility.beVisibleIf(!isOnS3 && visibleBottomActions and BOTTOM_ACTION_TOGGLE_VISIBILITY != 0)
+            bottomRename.beVisibleIf(!isOnS3 && visibleBottomActions and BOTTOM_ACTION_RENAME != 0 && !medium.getIsInRecycleBin())
+            bottomMove.beVisibleIf(!isOnS3 && visibleBottomActions and BOTTOM_ACTION_MOVE != 0)
+            bottomResize.beVisibleIf(!isOnS3 && visibleBottomActions and BOTTOM_ACTION_RESIZE != 0 && medium.isImage())
         }
 
         val favoriteIcon =
@@ -1382,7 +1424,7 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
     }
 
     private fun deleteDirectoryIfEmpty() {
-        if (config.deleteEmptyFolders) {
+        if (config.deleteEmptyFolders && !mDirectory.isS3Path()) {
             val fileDirItem = FileDirItem(mDirectory, mDirectory.getFilenameFromPath(), File(mDirectory).isDirectory)
             if (!fileDirItem.isDownloadsFolder() && fileDirItem.isDirectory) {
                 ensureBackgroundThread {
@@ -1406,7 +1448,13 @@ class ViewPagerActivity : BaseViewerActivity(), ViewPager.OnPageChangeListener, 
                 flipSides = orientation == ExifInterface.ORIENTATION_ROTATE_90 || orientation == ExifInterface.ORIENTATION_ROTATE_270
             } catch (e: Exception) {
             }
-            val resolution = applicationContext.getResolution(getCurrentPath()) ?: return
+            val s3Item = S3Library.findOrNull(getCurrentPath()).takeIf { getCurrentPath().isS3Path() }
+            val resolution = if (s3Item != null) {
+                flipSides = false
+                Point(s3Item.width, s3Item.height)
+            } else {
+                applicationContext.getResolution(getCurrentPath()) ?: return
+            }
             val width = if (flipSides) resolution.y else resolution.x
             val height = if (flipSides) resolution.x else resolution.y
             if (width > height) {

@@ -23,6 +23,10 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.Locale
 import kotlin.system.exitProcess
+import org.fossify.gallery.s3.S3Library
+import org.fossify.gallery.s3.S3SettingsActivity
+import org.fossify.gallery.s3.isS3Path
+import org.fossify.gallery.s3.withOwnS3Root
 
 class SettingsActivity : SimpleActivity() {
     companion object {
@@ -57,6 +61,7 @@ class SettingsActivity : SimpleActivity() {
         setupLanguage()
         setupChangeDateTimeFormat()
         setupFileLoadingPriority()
+        setupS3()
         setupManageIncludedFolders()
         setupManageExcludedFolders()
         setupManageHiddenFolders()
@@ -198,6 +203,12 @@ class SettingsActivity : SimpleActivity() {
             else -> R.string.avoid_showing_invalid_files
         }
     )
+
+    private fun setupS3() {
+        binding.settingsS3Holder.setOnClickListener {
+            startActivity(Intent(this, S3SettingsActivity::class.java))
+        }
+    }
 
     private fun setupManageIncludedFolders() {
         if (isRPlus() && !isExternalStorageManager()) {
@@ -829,7 +840,7 @@ class SettingsActivity : SimpleActivity() {
         }
 
         ensureBackgroundThread {
-            val favoritePaths = favoritesDB.getValidFavoritePaths()
+            val favoritePaths = favoritesDB.getValidFavoritePaths() + favoritesDB.getFavoritePathsBelow("${S3Library.root}/")
             if (favoritePaths.isNotEmpty()) {
                 outputStream.bufferedWriter().use { out ->
                     favoritePaths.forEach { path ->
@@ -882,8 +893,8 @@ class SettingsActivity : SimpleActivity() {
             inputStream.bufferedReader().use {
                 while (true) {
                     try {
-                        val line = it.readLine() ?: break
-                        if (getDoesFilePathExist(line)) {
+                        val line = it.readLine()?.withOwnS3Root() ?: break
+                        if (line.isS3Path() || getDoesFilePathExist(line)) {
                             val favorite = getFavoriteFromPath(line)
                             favoritesDB.insert(favorite)
                             importedItems++
@@ -1027,7 +1038,7 @@ class SettingsActivity : SimpleActivity() {
         inputStream.bufferedReader().use {
             while (true) {
                 try {
-                    val line = it.readLine() ?: break
+                    val line = it.readLine()?.withOwnS3Root() ?: break
                     val split = line.split("=".toRegex(), 2)
                     if (split.size == 2) {
                         configValues[split[0]] = split[1]
@@ -1139,7 +1150,7 @@ class SettingsActivity : SimpleActivity() {
 
                     val listType = object : TypeToken<List<AlbumCover>>() {}.type
                     val covers = Gson().fromJson<ArrayList<AlbumCover>>(value.toString(), listType) ?: ArrayList(1)
-                    covers.filter { !existingCoverPaths.contains(it.path) && getDoesFilePathExist(it.tmb) }.forEach {
+                    covers.filter { !existingCoverPaths.contains(it.path) && (it.tmb.isS3Path() || getDoesFilePathExist(it.tmb)) }.forEach {
                         existingCovers.add(it)
                     }
 

@@ -35,6 +35,7 @@ import org.fossify.gallery.extensions.getDirsToShow
 import org.fossify.gallery.extensions.getDistinctPath
 import org.fossify.gallery.extensions.getSortedDirectories
 import org.fossify.gallery.models.Directory
+import org.fossify.gallery.s3.isS3Path
 
 class PickDirectoryDialog(
     val activity: BaseSimpleActivity,
@@ -183,6 +184,7 @@ class PickDirectoryDialog(
 
     private fun fetchDirectories(forceShowHiddenAndExcluded: Boolean) {
         activity.getCachedDirectories(forceShowHidden = forceShowHiddenAndExcluded, forceShowExcluded = forceShowHiddenAndExcluded) {
+            if (isPickingCopyMoveDestination || isPickingFolderForWidget) it.removeAll { dir -> dir.path.isS3Path() }
             if (it.isNotEmpty()) {
                 it.forEach {
                     it.subfoldersMediaCount = it.mediaCnt
@@ -232,7 +234,7 @@ class PickDirectoryDialog(
         val adapter = DirectoryAdapter(activity, dirs.clone() as ArrayList<Directory>, null, binding.directoriesGrid, true) {
             val clickedDir = it as Directory
             val path = clickedDir.path
-            if (clickedDir.subfoldersCount == 1 || !activity.config.groupDirectSubfolders) {
+            if (clickedDir.subfoldersCount == 1 && clickedDir.containsMediaFilesDirectly || !activity.config.groupDirectSubfolders) {
                 if (isPickingCopyMoveDestination && path.trimEnd('/') == sourcePath) {
                     activity.toast(org.fossify.commons.R.string.source_and_destination_same)
                     return@DirectoryAdapter

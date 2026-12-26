@@ -96,6 +96,9 @@ import org.fossify.gallery.interfaces.PlaybackSpeedListener
 import java.text.DecimalFormat
 import kotlin.math.max
 import kotlin.math.min
+import org.fossify.gallery.s3.S3DataSource
+import org.fossify.gallery.s3.isS3Path
+import org.fossify.gallery.s3.withOriginals
 
 open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeListener,
     TextureView.SurfaceTextureListener, PlaybackSpeedListener {
@@ -122,6 +125,9 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     private var mCloseDownThreshold = 100f
 
     private var mUri: Uri? = null
+
+    /** set for a video on S3 that is not on the phone */
+    private val mS3Path get() = mUri?.takeIf { it.scheme == "file" }?.path?.takeIf { S3DataSource.isNeededFor(it) }
     private var mExoPlayer: ExoPlayer? = null
     private var mVideoSize = Point(0, 0)
     private var mTimerHandler = Handler()
@@ -221,8 +227,8 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
                 R.id.menu_force_landscape -> toggleOrientation(SCREEN_ORIENTATION_LANDSCAPE)
                 R.id.menu_force_landscape_reverse -> toggleOrientation(SCREEN_ORIENTATION_REVERSE_LANDSCAPE)
                 R.id.menu_default_orientation -> toggleOrientation(SCREEN_ORIENTATION_UNSPECIFIED)
-                R.id.menu_open_with -> openPath(mUri!!.toString(), true)
-                R.id.menu_share -> shareMediumPath(mUri!!.toString())
+                R.id.menu_open_with -> withOriginal { openPath(it, true) }
+                R.id.menu_share -> withOriginal { shareMediumPath(it) }
                 else -> return@setOnMenuItemClickListener false
             }
             return@setOnMenuItemClickListener true
@@ -240,6 +246,11 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
         binding.videoSurfaceFrame.onGlobalLayout {
             binding.videoSurfaceFrame.controller.resetState()
         }
+    }
+
+    private fun withOriginal(action: (path: String) -> Unit) {
+        val path = mUri!!.path?.takeIf { mUri!!.scheme == "file" && it.isS3Path() } ?: mUri!!.toString()
+        withOriginals(listOf(path)) { action(path) }
     }
 
     private fun setupOrientation() {
@@ -368,17 +379,20 @@ open class VideoPlayerActivity : BaseViewerActivity(), SeekBar.OnSeekBarChangeLi
     }
 
     private fun initExoPlayer() {
-        val dataSpec = DataSpec(mUri!!)
-        val fileDataSource = ContentDataSource(applicationContext)
-        try {
-            fileDataSource.open(dataSpec)
-        } catch (e: Exception) {
-            showErrorToast(e)
-        }
+        val mediaSource: MediaSource = if (mS3Path != null) {
+            ProgressiveMediaSource.Factory { S3DataSource() }.createMediaSource(MediaItem.fromUri(mUri!!))
+        } else {
+            val dataSpec = DataSpec(mUri!!)
+            val fileDataSource = ContentDataSource(applicationContext)
+            try {
+                fileDataSource.open(dataSpec)
+            } catch (e: Exception) {
+                showErrorToast(e)
+            }
 
-        val factory = DataSource.Factory { fileDataSource }
-        val mediaSource: MediaSource = ProgressiveMediaSource.Factory(factory)
-            .createMediaSource(MediaItem.fromUri(fileDataSource.uri!!))
+            val factory = DataSource.Factory { fileDataSource }
+            ProgressiveMediaSource.Factory(factory).createMediaSource(MediaItem.fromUri(fileDataSource.uri!!))
+        }
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(

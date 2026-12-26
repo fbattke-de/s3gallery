@@ -25,11 +25,13 @@ import com.bumptech.glide.load.DecodeFormat
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.request.RequestOptions
 import com.squareup.picasso.Picasso
+import java.io.File
 import org.fossify.commons.activities.BaseSimpleActivity
 import org.fossify.commons.dialogs.ConfirmationDialog
 import org.fossify.commons.dialogs.SecurityDialog
 import org.fossify.commons.extensions.*
 import org.fossify.commons.extensions.getCurrentFormattedDateTime
+import org.fossify.commons.extensions.getMimeType
 import org.fossify.commons.extensions.internalStoragePath
 import org.fossify.commons.helpers.*
 import org.fossify.commons.models.FAQItem
@@ -52,6 +54,7 @@ import java.io.*
 import java.text.SimpleDateFormat
 import java.util.Locale
 import androidx.core.net.toUri
+import org.fossify.gallery.s3.S3DataSource
 
 fun Activity.sharePath(path: String) {
     sharePathIntent(path, BuildConfig.APPLICATION_ID)
@@ -74,18 +77,20 @@ fun Activity.setAs(path: String) {
 }
 
 fun Activity.openPath(path: String, forceChooser: Boolean, extras: HashMap<String, Boolean> = HashMap()) {
+    extras[IS_FROM_GALLERY] = true // Commons only adds it for the id of the original
     openPathIntent(path, forceChooser, BuildConfig.APPLICATION_ID, extras = extras)
 }
 
 fun Activity.launchGesturePlayer(path: String, extras: HashMap<String, Boolean> = HashMap()) {
     ensureBackgroundThread {
-        val newUri = getFinalUriFromPath(path, BuildConfig.APPLICATION_ID)
+        val isStreamed = S3DataSource.isNeededFor(path)
+        val newUri = if (isStreamed) Uri.fromFile(File(path)) else getFinalUriFromPath(path, BuildConfig.APPLICATION_ID)
         if (newUri == null) {
             toast(org.fossify.commons.R.string.unknown_error_occurred)
             return@ensureBackgroundThread
         }
 
-        val mimeType = getUriMimeType(path, newUri)
+        val mimeType = if (isStreamed) path.getMimeType() else getUriMimeType(path, newUri)
         runOnUiThread {
             Intent(applicationContext, VideoPlayerActivity::class.java).apply {
                 setDataAndType(newUri, mimeType)

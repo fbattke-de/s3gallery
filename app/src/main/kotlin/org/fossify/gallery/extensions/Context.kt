@@ -16,6 +16,7 @@ import android.os.Process
 import android.provider.MediaStore.Files
 import android.provider.MediaStore.Images
 import android.widget.ImageView
+import androidx.core.graphics.drawable.toDrawable
 import com.bumptech.glide.Glide
 import com.bumptech.glide.Priority
 import com.bumptech.glide.integration.webp.WebpBitmapFactory
@@ -113,6 +114,12 @@ import org.fossify.gallery.models.Directory
 import org.fossify.gallery.models.Favorite
 import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
+import org.fossify.gallery.s3.S3Library
+import org.fossify.gallery.s3.doesMediaPathExist
+import org.fossify.gallery.s3.isS3
+import org.fossify.gallery.s3.groupS3Directories
+import org.fossify.gallery.s3.isS3Path
+import org.fossify.gallery.s3.toThumbnailModel
 import org.fossify.gallery.svg.SvgSoftwareLayerSetter
 import java.io.File
 import java.io.FileInputStream
@@ -258,6 +265,27 @@ fun Context.getSortedDirectories(source: ArrayList<Directory>): ArrayList<Direct
 }
 
 fun Context.getDirsToShow(
+    dirs: ArrayList<Directory>,
+    allDirs: ArrayList<Directory>,
+    currentPathPrefix: String
+): ArrayList<Directory> {
+    val (s3Dirs, localDirs) = dirs.partition { it.path.isS3Path() }
+    if (!config.groupDirectSubfolders || s3Dirs.isEmpty()) {
+        return getLocalDirsToShow(dirs, allDirs, currentPathPrefix)
+    }
+
+    val s3DirsToShow = when {
+        currentPathPrefix.isEmpty() || currentPathPrefix.isS3Path() -> groupS3Directories(s3Dirs, currentPathPrefix)
+        else -> emptyList()
+    }
+    val localDirsToShow = when {
+        localDirs.isEmpty() || currentPathPrefix.isS3Path() -> emptyList()
+        else -> getLocalDirsToShow(ArrayList(localDirs), allDirs, currentPathPrefix)
+    }
+    return getSortedDirectories(ArrayList(localDirsToShow + s3DirsToShow))
+}
+
+private fun Context.getLocalDirsToShow(
     dirs: ArrayList<Directory>,
     allDirs: ArrayList<Directory>,
     currentPathPrefix: String
@@ -596,6 +624,7 @@ fun Context.getFolderNameFromPath(path: String): String {
         otgPath -> getString(org.fossify.commons.R.string.usb)
         FAVORITES -> getString(org.fossify.commons.R.string.favorites)
         RECYCLE_BIN -> getString(org.fossify.commons.R.string.recycle_bin)
+        S3Library.root -> getString(R.string.s3_library)
         else -> path.getFilenameFromPath()
     }
 }
@@ -613,7 +642,7 @@ fun Context.loadImage(
     onError: (() -> Unit)? = null
 ) {
     target.isHorizontalScrolling = horizontalScroll
-    if (type == TYPE_SVGS) {
+    if (type == TYPE_SVGS && !path.isS3Path()) {
         loadSVG(
             path = path,
             target = target,
@@ -630,7 +659,7 @@ fun Context.loadImage(
             signature = signature,
             skipMemoryCacheAtPaths = skipMemoryCacheAtPaths,
             animate = animateGifs,
-            tryLoadingWithPicasso = type == TYPE_IMAGES && path.isPng(),
+            tryLoadingWithPicasso = type == TYPE_IMAGES && path.isPng() && !path.isS3Path(),
             onError = onError
         )
     }
@@ -700,8 +729,14 @@ fun Context.loadImageBase(
         options.optionalTransform(WebpDrawable::class.java, WebpDrawableTransformation(FitCenter()))
     }
 
+    if (path.isS3Path()) {
+        // already on the phone, a second copy would only cost space
+        options.diskCacheStrategy(DiskCacheStrategy.NONE)
+        S3Library.findOrNull(path)?.let { options.placeholder(it.color.toDrawable()) }
+    }
+
     // animation is only supported without rounded corners and the file must be a GIF or WEBP.
-    if (animate && roundCorners == ROUNDED_CORNERS_NONE && (path.isGif() || path.isWebP())) {
+    if (animate && !path.isS3Path() && roundCorners == ROUNDED_CORNERS_NONE && (path.isGif() || path.isWebP())) {
         // this is required to make glide cache aware of changes
         options.decode(Drawable::class.java)
     } else {
@@ -727,7 +762,7 @@ fun Context.loadImageBase(
 
     WebpBitmapFactory.sUseSystemDecoder = false // CVE-2023-4863
     var builder = Glide.with(applicationContext)
-        .load(path)
+        .load(path.toThumbnailModel())
         .apply(options)
         .set(WebpDownsampler.USE_SYSTEM_DECODER, false) // CVE-2023-4863
         .transition(getOptionalCrossFadeTransition(crossFadeDuration))
@@ -848,6 +883,7 @@ fun Context.getCachedDirectories(
             ArrayList()
         }
 
+        directories.addAll(getS3Directories())
         if (!config.showRecycleBinAtFolders) {
             directories.removeAll { it.isRecycleBin() }
         }
@@ -936,6 +972,11 @@ fun Context.getCachedMedia(
         var media = ArrayList<Medium>()
         if (path == FAVORITES) {
             media.addAll(mediaDB.getFavorites())
+            media.addAll(getS3Favorites())
+        } else if (path.isEmpty()) {
+            media.addAll(getS3Media(SHOW_ALL))
+        } else if (path.isS3Path()) {
+            media.addAll(getS3Media(path))
         }
 
         if (path == RECYCLE_BIN) {
@@ -990,7 +1031,7 @@ fun Context.getCachedMedia(
             val mediaToDelete = ArrayList<Medium>()
             // creating a new thread intentionally, do not reuse the common background thread
             Thread {
-                media.filter { !getDoesFilePathExist(it.path, OTGPath) }.forEach {
+                media.filter { !it.isS3() && !getDoesFilePathExist(it.path, OTGPath) }.forEach {
                     if (it.path.startsWith(recycleBinPath)) {
                         deleteDBPath(it.path)
                     } else {
@@ -1020,7 +1061,7 @@ fun Context.removeInvalidDBDirectories(dirs: ArrayList<Directory>? = null) {
     dirsToCheck.filter {
         !it.areFavorites()
                 && !it.isRecycleBin()
-                && !getDoesFilePathExist(it.path, OTGPath)
+                && !doesMediaPathExist(it.path, OTGPath)
                 && it.path != config.tempFolderPath
     }.forEach {
         try {
@@ -1064,7 +1105,7 @@ fun Context.getOTGFolderChildrenNames(path: String): MutableList<String?>? {
 
 fun Context.getFavoritePaths(): ArrayList<String> {
     return try {
-        favoritesDB.getValidFavoritePaths() as ArrayList<String>
+        ArrayList(favoritesDB.getValidFavoritePaths() + favoritesDB.getFavoritePathsBelow("${S3Library.root}/"))
     } catch (e: Exception) {
         ArrayList()
     }
@@ -1245,14 +1286,14 @@ fun Context.createDirectoryFromMedia(
     var thumbnail: String? = null
 
     albumCovers.forEach {
-        if (it.path == path && getDoesFilePathExist(it.tmb, OTGPath)) {
+        if (it.path == path && doesMediaPathExist(it.tmb, OTGPath)) {
             thumbnail = it.tmb
         }
     }
 
     if (thumbnail == null) {
         val sortedMedia = grouped.filter { it is Medium }.toMutableList() as ArrayList<Medium>
-        thumbnail = sortedMedia.firstOrNull { getDoesFilePathExist(it.path, OTGPath) }?.path ?: ""
+        thumbnail = sortedMedia.firstOrNull { it.isS3() || getDoesFilePathExist(it.path, OTGPath) }?.path ?: ""
     }
 
     if (config.OTGPath.isNotEmpty() && thumbnail!!.startsWith(config.OTGPath)) {
@@ -1326,6 +1367,35 @@ fun Context.getDirectorySortingValue(
     }
 
     return result.toString()
+}
+
+// S3 folders come from the index on the phone, they are never written to the local database
+fun Context.getS3Directories(): List<Directory> {
+    val albumCovers = config.parseAlbumCovers()
+    val includedFolders = config.includedFolders
+    val getProperFileSize = config.directorySorting and SORT_BY_SIZE != 0
+    val favorites = getS3FavoritePaths()
+    return S3Library.folders().mapNotNull { folder ->
+        val media = getS3Media(folder, favorites)
+        if (media.isEmpty()) return@mapNotNull null
+        createDirectoryFromMedia(folder, media, albumCovers, "", includedFolders, getProperFileSize, ArrayList())
+    }
+}
+
+/** sorted like any other folder, [folder] can be [SHOW_ALL] */
+fun Context.getS3Media(folder: String, favorites: Set<String> = getS3FavoritePaths()): ArrayList<Medium> {
+    val media = if (folder == SHOW_ALL) S3Library.allMedia() else S3Library.media(folder)
+    val filterMedia = config.filterMedia
+    media.removeAll { filterMedia and it.type == 0 }
+    media.forEach { it.isFavorite = it.path in favorites }
+    MediaFetcher(this).sortMedia(media, config.getFolderSorting(folder))
+    return media
+}
+
+private fun Context.getS3FavoritePaths(): Set<String> = favoritesDB.getFavoritePathsBelow("${S3Library.root}/").toHashSet()
+
+fun Context.getS3Favorites(): List<Medium> {
+    return favoritesDB.getFavoritePathsBelow("${S3Library.root}/").mapNotNull { S3Library.medium(it) }.onEach { it.isFavorite = true }
 }
 
 fun Context.updateDirectoryPath(path: String) {

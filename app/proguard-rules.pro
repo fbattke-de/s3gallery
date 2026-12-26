@@ -21,3 +21,11 @@ native <methods>;
 
 # Reprint
 -keep class com.github.ajalt.reprint.module.** { *; }
+
+# S3 library
+-keep class go.** { *; }
+# read by S3ZoomKeeper
+-keepclassmembers class com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView {
+    private java.lang.Float pendingScale;
+    private android.graphics.PointF sPendingCenter;
+}

@@ -21,6 +21,7 @@ import org.fossify.gallery.models.ThumbnailSection
 import java.io.File
 import java.util.Calendar
 import java.util.Locale
+import org.fossify.gallery.s3.isS3Path
 
 class MediaFetcher(val context: Context) {
     var shouldStop = false
@@ -37,6 +38,11 @@ class MediaFetcher(val context: Context) {
         }
 
         val curMedia = ArrayList<Medium>()
+        if (curPath.isS3Path()) {
+            curMedia.addAll(context.getS3Media(curPath).filter { !(it.isVideo() && isPickImage) && !(it.isImage() && isPickVideo) })
+            return curMedia
+        }
+
         if (context.isPathOnOTG(curPath)) {
             if (context.hasOTGConnected()) {
                 val newMedia = getMediaOnOTG(curPath, isPickImage, isPickVideo, filterMedia, favoritePaths, getVideoDurations)
@@ -75,6 +81,10 @@ class MediaFetcher(val context: Context) {
                 }
                 curMedia.addAll(newMedia)
             }
+        }
+
+        if (curPath == FAVORITES) {
+            curMedia.addAll(context.getS3Favorites().filter { filterMedia and it.type != 0 })
         }
 
         sortMedia(curMedia, context.config.getFolderSorting(curPath))
@@ -305,7 +315,7 @@ class MediaFetcher(val context: Context) {
         val fileSizes = if (checkProperFileSize || checkFileExistence) getFolderSizes(folder) else HashMap()
 
         val files = when (folder) {
-            FAVORITES -> favoritePaths.filter { showHidden || !it.contains("/.") }.map { File(it) }.toMutableList() as ArrayList<File>
+            FAVORITES -> favoritePaths.filter { !it.isS3Path() }.filter { showHidden || !it.contains("/.") }.map { File(it) }.toMutableList() as ArrayList<File>
             RECYCLE_BIN -> deletedMedia.map { File(it.path) }.toMutableList() as ArrayList<File>
             else -> File(folder).listFiles()?.toMutableList() ?: return media
         }

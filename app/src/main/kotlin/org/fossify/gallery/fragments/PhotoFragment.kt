@@ -94,6 +94,11 @@ import org.fossify.gallery.helpers.PicassoRegionDecoder
 import org.fossify.gallery.helpers.SHOULD_INIT_FRAGMENT
 import org.fossify.gallery.helpers.WEIRD_TILE_DPI
 import org.fossify.gallery.models.Medium
+import org.fossify.gallery.s3.S3Cancel
+import org.fossify.gallery.s3.S3Library
+import org.fossify.gallery.s3.S3Thumbnail
+import org.fossify.gallery.s3.S3ZoomKeeper
+import org.fossify.gallery.s3.isS3
 import org.fossify.gallery.svg.SvgSoftwareLayerSetter
 import pl.droidsonroids.gif.InputSource
 import java.io.File
@@ -106,6 +111,7 @@ class PhotoFragment : ViewPagerFragment() {
     private val DEFAULT_DOUBLE_TAP_ZOOM = 2f
     private val ZOOMABLE_VIEW_LOAD_DELAY = 100L
     private val SAME_ASPECT_RATIO_THRESHOLD = 0.01
+    private val S3_ZOOM_DELAY = 350L
 
     // devices with good displays, but the rest of the hardware not good enough for them
     private val WEIRD_DEVICES = arrayListOf(
@@ -129,6 +135,11 @@ class PhotoFragment : ViewPagerFragment() {
     private var mCurrentGestureViewZoom = 1f
     private var mInitialZoom = 1f
     private var mHasInitialZoom = false
+
+    // photos on S3: the version on the phone, either the original or a screen-sized one
+    private var mS3File: File? = null
+    private var mS3Cancel: S3Cancel? = null
+    private var mS3OriginalRequested = false
 
     private var mStoredShowExtendedDetails = false
     private var mStoredHideExtendedDetails = false
@@ -320,6 +331,8 @@ class PhotoFragment : ViewPagerFragment() {
         }
 
         mLoadZoomableViewHandler.removeCallbacksAndMessages(null)
+        mS3Cancel?.cancel()
+        mS3Cancel = null
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -417,6 +430,14 @@ class PhotoFragment : ViewPagerFragment() {
         mHasInitialZoom = false
         checkScreenDimensions()
 
+        if (mMedium.isS3()) {
+            if (mS3File?.exists() != true) mS3File = S3Library.localVersion(mMedium.path)
+            if (mS3File == null) {
+                loadFromS3()
+                return
+            }
+        }
+
         if (mMedium.isPortrait() && context != null) {
             showPortraitStripe()
         }
@@ -425,11 +446,79 @@ class PhotoFragment : ViewPagerFragment() {
             mImageOrientation = getImageOrientation()
             activity?.runOnUiThread {
                 when {
+                    isS3Preview() -> loadBitmap()
                     mMedium.isGIF() -> loadGif()
                     mMedium.isSVG() -> loadSVG()
                     mMedium.isApng() -> loadAPNG()
                     mMedium.isAvif() -> loadAVIF()
                     else -> loadBitmap()
+                }
+            }
+        }
+    }
+
+    private fun isS3Preview() = mS3File != null && mS3File?.path != mMedium.path
+
+    /** Shows the thumbnail until the photo is there. */
+    private fun loadFromS3() {
+        val context = context ?: return
+        binding.errorMessageHolder.errorMessage.beGone()
+        Glide.with(context).load(S3Thumbnail(mMedium.path)).diskCacheStrategy(DiskCacheStrategy.NONE).fitCenter().into(binding.gesturesView)
+
+        mS3Cancel?.cancel()
+        val cancel = S3Cancel()
+        mS3Cancel = cancel
+        S3Library.fetchForViewing(mMedium.path, cancel) { file, error ->
+            if (activity == null || !isAdded) return@fetchForViewing
+            if (file != null) {
+                mS3File = file
+                loadImage()
+                if (requireContext().config.showExtendedDetails) initExtendedDetails()
+            } else {
+                showS3Error(error)
+            }
+        }
+    }
+
+    private fun showS3Error(error: Exception?) {
+        binding.errorMessageHolder.errorMessage.apply {
+            text = getString(R.string.s3_photo_failed, error?.message.orEmpty())
+            setTextColor(if (context.config.blackBackground) Color.WHITE else context.getProperTextColor())
+            fadeIn()
+        }
+    }
+
+    /** The screen-sized version is not enough any more once the user zooms in. */
+    private fun loadS3OriginalIfZoomed() {
+        val view = binding.subsamplingView
+        val medium = mMedium
+        if (!isS3Preview() || mS3OriginalRequested || !mIsSubsamplingVisible || view.isZoomedOut() || medium.isRaw()) return
+
+        mS3OriginalRequested = true
+        val cancel = S3Cancel()
+        mS3Cancel = cancel
+        S3Library.fetchOriginal(medium.path, cancel) { file, _ ->
+            // Without it, the user simply keeps the version that is already shown.
+            if (file != null && activity != null && isAdded) showS3Original(file)
+            if (file == null) mS3OriginalRequested = false
+        }
+    }
+
+    private fun showS3Original(file: File) {
+        ensureBackgroundThread {
+            val previewOrientation = mImageOrientation
+            val preview = mS3File
+            mS3File = file
+            val orientation = getImageOrientation()
+            activity?.runOnUiThread {
+                mImageOrientation = orientation
+                if (view == null || !mIsSubsamplingVisible) return@runOnUiThread
+                val zoom = S3ZoomKeeper(binding.subsamplingView, S3Library.findOrNull(mMedium.path), mCurrentRotationDegrees)
+                addZoomableView(zoom) {
+                    // for example a format this phone can't open in parts
+                    mS3File = preview
+                    mImageOrientation = previewOrientation
+                    addZoomableView()
                 }
             }
         }
@@ -523,6 +612,14 @@ class PhotoFragment : ViewPagerFragment() {
         Glide.with(requireContext())
             .load(path)
             .apply(options)
+            .run {
+                // avoids a black screen between thumbnail and photo
+                if (mMedium.isS3()) {
+                    thumbnail(Glide.with(requireContext()).load(S3Thumbnail(mMedium.path)).diskCacheStrategy(DiskCacheStrategy.NONE).fitCenter())
+                } else {
+                    this
+                }
+            }
             .listener(object : RequestListener<Drawable> {
                 override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
                     resetColorModeIfVisible()
@@ -723,7 +820,10 @@ class PhotoFragment : ViewPagerFragment() {
         }
     }
 
-    private fun getFilePathToShow() = if (mMedium.isPortrait()) mCurrentPortraitPhotoPath else getPathToLoad(mMedium)
+    private fun getFilePathToShow() = when {
+        mMedium.isPortrait() -> mCurrentPortraitPhotoPath
+        else -> mS3File?.path ?: getPathToLoad(mMedium)
+    }
 
     private fun openPanorama() {
         TODO("Panorama is not yet implemented.")
@@ -732,13 +832,13 @@ class PhotoFragment : ViewPagerFragment() {
     private fun scheduleZoomableView() {
         mLoadZoomableViewHandler.removeCallbacksAndMessages(null)
         mLoadZoomableViewHandler.postDelayed({
-            if (mIsFragmentVisible && context?.config?.allowZoomingImages == true && (mMedium.isImage() || mMedium.isPortrait()) && !mIsSubsamplingVisible) {
+            if (mIsFragmentVisible && context?.config?.allowZoomingImages == true && (mMedium.isImage() || mMedium.isPortrait() || isS3Preview()) && !mIsSubsamplingVisible) {
                 addZoomableView()
             }
         }, ZOOMABLE_VIEW_LOAD_DELAY)
     }
 
-    private fun addZoomableView() {
+    private fun addZoomableView(zoomToKeep: S3ZoomKeeper? = null, onError: (() -> Unit)? = null) {
         val rotation = degreesForRotation(mImageOrientation)
         mIsSubsamplingVisible = true
         val config = requireContext().config
@@ -770,9 +870,11 @@ class PhotoFragment : ViewPagerFragment() {
             isOneToOneZoomEnabled = config.allowOneToOneZoom
             orientation = newOrientation
             setImage(getFilePathToShow())
+            zoomToKeep?.restore()
 
             onImageEventListener = object : SubsamplingScaleImageView.OnImageEventListener {
                 override fun onReady() {
+                    zoomToKeep?.done()
                     background = ColorDrawable(
                         if (config.blackBackground) {
                             Color.BLACK
@@ -787,6 +889,12 @@ class PhotoFragment : ViewPagerFragment() {
                 }
 
                 override fun onImageLoadError(e: Exception) {
+                    zoomToKeep?.done()
+                    if (onError != null) {
+                        onError()
+                        return
+                    }
+
                     binding.gesturesView.controller.settings.isZoomEnabled = true
                     background = ColorDrawable(Color.TRANSPARENT)
                     mIsSubsamplingVisible = false
@@ -808,6 +916,8 @@ class PhotoFragment : ViewPagerFragment() {
 
                 override fun onUpEvent() {
                     mShouldResetImage = false
+                    // a double tap still has to finish its animation
+                    if (isS3Preview()) mLoadZoomableViewHandler.postDelayed({ loadS3OriginalIfZoomed() }, S3_ZOOM_DELAY)
                 }
             }
         }

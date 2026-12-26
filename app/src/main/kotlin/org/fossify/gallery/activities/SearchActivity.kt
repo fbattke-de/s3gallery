@@ -26,6 +26,8 @@ import org.fossify.gallery.interfaces.MediaOperationsListener
 import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
 import java.io.File
+import org.fossify.gallery.s3.matchesSearch
+import org.fossify.gallery.s3.withOriginals
 
 class SearchActivity : SimpleActivity(), MediaOperationsListener {
     override var isSearchBarEnabled = true
@@ -97,7 +99,7 @@ class SearchActivity : SimpleActivity(), MediaOperationsListener {
     private fun textChanged(text: String) {
         ensureBackgroundThread {
             try {
-                val filtered = mAllMedia.filter { it is Medium && it.name.contains(text, true) } as ArrayList
+                val filtered = mAllMedia.filter { it is Medium && it.matchesSearch(text) } as ArrayList
                 filtered.sortBy { it is Medium && !it.name.startsWith(text, true) }
                 val grouped = MediaFetcher(applicationContext).groupMedia(filtered as ArrayList<Medium>, "")
                 runOnUiThread {
@@ -166,7 +168,7 @@ class SearchActivity : SimpleActivity(), MediaOperationsListener {
         }
 
         when (config.videoPlayerType) {
-            VIDEO_PLAYER_SYSTEM -> openPath(path = path, forceChooser = false)
+            VIDEO_PLAYER_SYSTEM -> withOriginals(listOf(path)) { openPath(path = path, forceChooser = false) }
             VIDEO_PLAYER_APP -> if (config.gestureVideoPlayer) launchGesturePlayer(path) else openInViewPager(path)
             else -> openInViewPager(path) // unreachable by design
         }

@@ -145,10 +145,15 @@ import org.fossify.gallery.jobs.NewPhotoFetcher
 import org.fossify.gallery.models.Directory
 import org.fossify.gallery.models.Medium
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.InputStream
 import java.io.OutputStream
+import org.fossify.gallery.s3.S3Index
+import org.fossify.gallery.s3.S3Library
+import org.fossify.gallery.s3.doesMediaPathExist
+import org.fossify.gallery.s3.isS3Path
 
 class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     override var isSearchBarEnabled = true
@@ -169,7 +174,9 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     private var mIsThirdPartyIntent = false
     private var mIsGettingDirs = false
     private var mLoadedInitialPhotos = false
-    private var mShouldStopFetching = false
+    @Volatile
+    private var mRequestId = 0
+    private val mLoadId = AtomicInteger() // of the latest load, all others have to stop
     private var mWasDefaultFolderChecked = false
     private var mWasMediaManagementPromptShown = false
     private var mLatestMediaId = 0L
@@ -197,6 +204,16 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     private var mStoredPrimaryColor = 0
     private var mStoredStyleString = ""
     private val binding by viewBinding(ActivityMainBinding::inflate)
+
+    private var mS3Index: S3Index? = null
+    private var mIsS3Outdated = false // the index changed while loading folders
+    private val mS3Listener = {
+        val index = S3Library.indexOrNull()
+        if (index !== mS3Index) {
+            mS3Index = index
+            if (mIsGettingDirs) mIsS3Outdated = true else getDirectories()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -234,7 +251,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             padBottomImeAndSystem = listOf(binding.directoriesGrid)
         )
 
-        binding.directoriesRefreshLayout.setOnRefreshListener { getDirectories() }
+        binding.directoriesRefreshLayout.setOnRefreshListener { refreshItems() }
         storeStateVariables()
         checkWhatsNewDialog()
         setupLatestMediaId()
@@ -285,6 +302,9 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
     override fun onStart() {
         super.onStart()
+        mS3Index = S3Library.indexOrNull()
+        S3Library.addListener(mS3Listener)
+        S3Library.refresh()
         mTempShowHiddenHandler.removeCallbacksAndMessages(null)
     }
 
@@ -361,6 +381,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
     override fun onStop() {
         super.onStop()
+        S3Library.removeListener(mS3Listener)
 
         if (config.temporarilyShowHidden || config.tempSkipDeleteConfirmation || config.temporarilyShowExcluded) {
             mTempShowHiddenHandler.postDelayed({
@@ -627,13 +648,17 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             return
         }
 
-        mShouldStopFetching = true
+        mLoadId.incrementAndGet()
         mIsGettingDirs = true
         val getImages = mIsPickImageIntent || mIsGetImageContentIntent
         val getVideos = mIsPickVideoIntent || mIsGetVideoContentIntent
 
+        val request = ++mRequestId
         getCachedDirectories(getVideos && !getImages, getImages && !getVideos) {
-            gotDirectories(addTempFolderIfNeeded(it))
+            // after a pause, a newer request can overtake this one
+            if (request == mRequestId) {
+                gotDirectories(addTempFolderIfNeeded(it))
+            }
         }
     }
 
@@ -655,7 +680,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                 getDirectories()
             } else {
                 ensureBackgroundThread {
-                    gotDirectories(getCurrentlyDisplayedDirs())
+                    gotDirectories(getCurrentDirs())
                 }
             }
 
@@ -665,7 +690,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
     private fun showFilterMediaDialog() {
         FilterMediaDialog(this) {
-            mShouldStopFetching = true
+            mLoadId.incrementAndGet()
             binding.directoriesRefreshLayout.isRefreshing = true
             binding.directoriesGrid.adapter = null
             getDirectories()
@@ -905,7 +930,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             CreateNewFolderDialog(this, it) {
                 config.tempFolderPath = it
                 ensureBackgroundThread {
-                    gotDirectories(addTempFolderIfNeeded(getCurrentlyDisplayedDirs()))
+                    gotDirectories(addTempFolderIfNeeded(getCurrentDirs()))
                 }
             }
         }
@@ -1095,7 +1120,11 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
     private fun gotDirectories(newDirs: ArrayList<Directory>) {
         mIsGettingDirs = false
-        mShouldStopFetching = false
+        val load = mLoadId.incrementAndGet()
+        if (mIsS3Outdated) {
+            mIsS3Outdated = false
+            runOnUiThread { getDirectories() }
+        }
 
         // if hidden item showing is disabled but all Favorite items are hidden, hide the Favorites folder
         if (!config.shouldShowHidden) {
@@ -1117,7 +1146,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
         runOnUiThread {
             checkPlaceholderVisibility(dirs)
-            setupAdapter(dirs.clone() as ArrayList<Directory>)
+            setupAdapter(dirs.clone() as ArrayList<Directory>, load = load)
         }
 
         // cached folders have been loaded, recheck folders one by one starting with the first displayed
@@ -1179,8 +1208,8 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             dateTakens = dateTakens
         )
         try {
-            for (directory in dirs) {
-                if (mShouldStopFetching || isDestroyed || isFinishing) {
+            for (directory in dirs.filter { !it.path.isS3Path() }) {
+                if (load != mLoadId.get() || isDestroyed || isFinishing) {
                     return
                 }
 
@@ -1244,7 +1273,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                     sortValue = getDirectorySortingValue(curMedia, path, name, size, mediaCnt)
                 }
 
-                setupAdapter(dirs)
+                setupAdapter(dirs, load = load)
 
                 // update directories and media files in the local db, delete invalid items. Intentionally creating a new thread
                 updateDBDirectory(directory)
@@ -1280,7 +1309,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                     directoryDB.deleteDirPath(it.path)
                 }
                 dirs.removeAll(dirsToRemove)
-                setupAdapter(dirs)
+                setupAdapter(dirs, load = load)
             }
         } catch (ignored: Exception) {
         }
@@ -1305,7 +1334,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
         // check the remaining folders which were not cached at all yet
         for (folder in foldersToScan) {
-            if (mShouldStopFetching || isDestroyed || isFinishing) {
+            if (load != mLoadId.get() || isDestroyed || isFinishing) {
                 return
             }
 
@@ -1358,7 +1387,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                 noMediaFolders = noMediaFolders
             )
             dirs.add(newDir)
-            setupAdapter(dirs)
+            setupAdapter(dirs, load = load)
 
             // make sure to create a new thread for these operations, dont just use the common bg thread
             Thread {
@@ -1370,6 +1399,10 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                 } catch (ignored: Exception) {
                 }
             }.start()
+        }
+
+        if (load != mLoadId.get()) {
+            return
         }
 
         mLoadedInitialPhotos = true
@@ -1392,7 +1425,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
         // do not add excluded folders and their subfolders at everShownFolders
         dirs.filter { dir ->
-            return@filter !excludedFolders.any { dir.path.startsWith(it) }
+            return@filter !dir.path.isS3Path() && !excludedFolders.any { dir.path.startsWith(it) }
         }.mapTo(everShownFolders) { it.path }
 
         try {
@@ -1407,7 +1440,9 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             config.everShownFolders = HashSet()
         }
 
-        mDirs = dirs.clone() as ArrayList<Directory>
+        if (load == mLoadId.get()) {
+            mDirs = dirs.clone() as ArrayList<Directory>
+        }
     }
 
     private fun setAsDefaultFolder() {
@@ -1422,7 +1457,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
         val defaultDir = File(config.defaultFolder)
 
-        if ((!defaultDir.exists() || !defaultDir.isDirectory) && (config.defaultFolder != RECYCLE_BIN && config.defaultFolder != FAVORITES)) {
+        if ((!defaultDir.exists() || !defaultDir.isDirectory) && !config.defaultFolder.isS3Path() && (config.defaultFolder != RECYCLE_BIN && config.defaultFolder != FAVORITES)) {
             config.defaultFolder = ""
             return
         }
@@ -1473,7 +1508,8 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     private fun setupAdapter(
         dirs: ArrayList<Directory>,
         textToSearch: String = binding.mainMenu.getCurrentQuery(),
-        forceRecreate: Boolean = false
+        forceRecreate: Boolean = false,
+        load: Int = mLoadId.get()
     ) {
         val currAdapter = binding.directoriesGrid.adapter
         val distinctDirs = dirs
@@ -1500,7 +1536,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             ) {
                 val clickedDir = it as Directory
                 val path = clickedDir.path
-                if (clickedDir.subfoldersCount == 1 || !config.groupDirectSubfolders) {
+                if (clickedDir.subfoldersCount == 1 && clickedDir.containsMediaFilesDirectly || !config.groupDirectSubfolders) {
                     if (path != config.tempFolderPath) {
                         itemClicked(path)
                     }
@@ -1512,6 +1548,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             }.apply {
                 setupZoomListener(mZoomListener)
                 runOnUiThread {
+                    if (load != mLoadId.get()) return@runOnUiThread
                     binding.directoriesGrid.adapter = this
                     setupScrollDirection()
 
@@ -1522,6 +1559,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             }
         } else {
             runOnUiThread {
+                if (load != mLoadId.get()) return@runOnUiThread
                 if (textToSearch.isNotEmpty()) {
                     dirsToShow = dirsToShow
                         .filter { it.name.contains(textToSearch, true) }
@@ -1550,8 +1588,10 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         val invalidDirs = ArrayList<Directory>()
         val OTGPath = config.OTGPath
         dirs.filter { !it.areFavorites() && !it.isRecycleBin() }.forEach {
-            if (!getDoesFilePathExist(it.path, OTGPath)) {
+            if (!doesMediaPathExist(it.path, OTGPath)) {
                 invalidDirs.add(it)
+            } else if (it.path.isS3Path()) {
+                return@forEach
             } else if (it.path != config.tempFolderPath && (!isRPlus() || isExternalStorageManager())) {
                 // avoid calling file.list() or listfiles() on Android 11+, it became way too slow
                 val children = if (isPathOnOTG(it.path)) {
@@ -1604,6 +1644,9 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     }
 
     private fun getCurrentlyDisplayedDirs() = getRecyclerAdapter()?.dirs ?: ArrayList()
+
+    // with grouped subfolders, only one level is displayed
+    private fun getCurrentDirs() = if (config.groupDirectSubfolders) ArrayList(mDirs) else getCurrentlyDisplayedDirs()
 
     private fun setupLatestMediaId() {
         ensureBackgroundThread {
@@ -1668,6 +1711,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                 val checkedPaths = ArrayList<String>()
                 val oftenRepeatedPaths = ArrayList<String>()
                 val paths = mDirs
+                    .filter { !it.path.isS3Path() }
                     .map { it.path.removePrefix(internalPath) }
                     .toMutableList() as ArrayList<String>
                 paths.forEach {
@@ -1727,18 +1771,19 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     }
 
     override fun refreshItems() {
+        S3Library.refresh(force = true)
         getDirectories()
     }
 
     override fun recheckPinnedFolders() {
         ensureBackgroundThread {
-            gotDirectories(movePinnedDirectoriesToFront(getCurrentlyDisplayedDirs()))
+            gotDirectories(movePinnedDirectoriesToFront(getCurrentDirs()))
         }
     }
 
     override fun updateDirectories(directories: ArrayList<Directory>) {
         ensureBackgroundThread {
-            storeDirectoryItems(directories)
+            storeDirectoryItems(directories.filterTo(ArrayList()) { !it.path.isS3Path() })
             removeInvalidDBDirectories()
         }
     }

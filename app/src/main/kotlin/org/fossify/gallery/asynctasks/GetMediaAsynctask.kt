@@ -8,6 +8,7 @@ import org.fossify.commons.helpers.SORT_BY_DATE_TAKEN
 import org.fossify.commons.helpers.SORT_BY_SIZE
 import org.fossify.gallery.extensions.config
 import org.fossify.gallery.extensions.getFavoritePaths
+import org.fossify.gallery.extensions.getS3Media
 import org.fossify.gallery.helpers.*
 import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
@@ -48,6 +49,7 @@ class GetMediaAsynctask(
                 media.addAll(newMedia)
             }
 
+            media.addAll(context.getS3Media(SHOW_ALL).filter { !(it.isVideo() && isPickImage) && !(it.isImage() && isPickVideo) })
             mediaFetcher.sortMedia(media, context.config.getFolderSorting(SHOW_ALL))
             media
         } else {

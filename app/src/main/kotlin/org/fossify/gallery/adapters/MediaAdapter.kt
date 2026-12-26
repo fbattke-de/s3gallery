@@ -92,6 +92,9 @@ import org.fossify.gallery.interfaces.MediaOperationsListener
 import org.fossify.gallery.models.Medium
 import org.fossify.gallery.models.ThumbnailItem
 import org.fossify.gallery.models.ThumbnailSection
+import org.fossify.gallery.s3.hideItems
+import org.fossify.gallery.s3.isS3
+import org.fossify.gallery.s3.withOriginals
 
 class MediaAdapter(
     activity: BaseSimpleActivity,
@@ -201,6 +204,13 @@ class MediaAdapter(
 
             checkHideBtnVisibility(this, selectedItems)
             checkFavoriteBtnVisibility(this, selectedItems)
+
+            if (selectedItems.any { it.isS3() }) {
+                hideItems(
+                    R.id.cab_rename, R.id.cab_fix_date_taken, R.id.cab_move_to, R.id.cab_edit, R.id.cab_resize, R.id.cab_hide,
+                    R.id.cab_unhide, R.id.cab_rotate, R.id.cab_delete, R.id.cab_create_shortcut
+                )
+            }
         }
     }
 
@@ -210,8 +220,8 @@ class MediaAdapter(
         }
 
         when (id) {
-            R.id.cab_confirm_selection -> confirmSelection()
-            R.id.cab_properties -> showProperties()
+            R.id.cab_confirm_selection -> withOriginals { confirmSelection() }
+            R.id.cab_properties -> withOriginals { showProperties() }
             R.id.cab_rename -> checkMediaManagementAndRename()
             R.id.cab_edit -> editFile()
             R.id.cab_hide -> toggleFileVisibility(true)
@@ -219,17 +229,17 @@ class MediaAdapter(
             R.id.cab_add_to_favorites -> toggleFavorites(true)
             R.id.cab_remove_from_favorites -> toggleFavorites(false)
             R.id.cab_restore_recycle_bin_files -> restoreFiles()
-            R.id.cab_share -> shareMedia()
+            R.id.cab_share -> withOriginals { shareMedia() }
             R.id.cab_rotate_right -> rotateSelection(90)
             R.id.cab_rotate_left -> rotateSelection(270)
             R.id.cab_rotate_one_eighty -> rotateSelection(180)
-            R.id.cab_copy_to -> checkMediaManagementAndCopy(true)
+            R.id.cab_copy_to -> withOriginals { checkMediaManagementAndCopy(true) }
             R.id.cab_move_to -> moveFilesTo()
             R.id.cab_create_shortcut -> createShortcut()
             R.id.cab_select_all -> selectAll()
-            R.id.cab_open_with -> openPath()
+            R.id.cab_open_with -> withOriginals { openPath() }
             R.id.cab_fix_date_taken -> fixDateTaken()
-            R.id.cab_set_as -> setAs()
+            R.id.cab_set_as -> withOriginals { setAs() }
             R.id.cab_resize -> resize()
             R.id.cab_delete -> checkDeleteConfirmation()
         }
@@ -270,6 +280,8 @@ class MediaAdapter(
         menu.findItem(R.id.cab_add_to_favorites).isVisible = selectedItems.none { it.getIsInRecycleBin() } && selectedItems.any { !it.isFavorite }
         menu.findItem(R.id.cab_remove_from_favorites).isVisible = selectedItems.none { it.getIsInRecycleBin() } && selectedItems.any { it.isFavorite }
     }
+
+    private fun withOriginals(action: () -> Unit) = activity.withOriginals(getSelectedPaths(), action)
 
     private fun confirmSelection() {
         listener?.selectedPaths(getSelectedPaths())

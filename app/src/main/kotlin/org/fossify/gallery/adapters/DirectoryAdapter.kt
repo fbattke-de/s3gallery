@@ -108,6 +108,8 @@ import org.fossify.gallery.models.AlbumCover
 import org.fossify.gallery.models.Directory
 import java.io.File
 import java.util.Collections
+import org.fossify.gallery.s3.hideItems
+import org.fossify.gallery.s3.isS3Path
 
 class DirectoryAdapter(
     activity: BaseSimpleActivity,
@@ -191,6 +193,13 @@ class DirectoryAdapter(
 
             checkHideBtnVisibility(this, selectedPaths)
             checkPinBtnVisibility(this, selectedPaths)
+
+            if (selectedPaths.any { it.isS3Path() }) {
+                hideItems(
+                    R.id.cab_rename, R.id.cab_hide, R.id.cab_unhide, R.id.cab_copy_to, R.id.cab_move_to, R.id.cab_delete,
+                    R.id.cab_properties, R.id.cab_create_shortcut
+                )
+            }
         }
     }
 

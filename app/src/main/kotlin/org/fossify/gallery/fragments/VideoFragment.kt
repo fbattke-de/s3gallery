@@ -86,6 +86,10 @@ import org.fossify.gallery.helpers.MEDIUM
 import org.fossify.gallery.helpers.SHOULD_INIT_FRAGMENT
 import org.fossify.gallery.interfaces.PlaybackSpeedListener
 import org.fossify.gallery.models.Medium
+import org.fossify.gallery.s3.S3DataSource
+import org.fossify.gallery.s3.S3Library
+import org.fossify.gallery.s3.isS3
+import org.fossify.gallery.s3.toThumbnailModel
 import org.fossify.gallery.views.MediaSideScroll
 import java.io.File
 import java.io.FileInputStream
@@ -280,7 +284,7 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
         }
 
         storeStateVariables()
-        Glide.with(context).load(mMedium.path).into(binding.videoPreview)
+        Glide.with(context).load(mMedium.path.toThumbnailModel()).into(binding.videoPreview)
 
         // setMenuVisibility is not called at VideoActivity (third party intent)
         if (!mIsFragmentVisible && activity is VideoActivity) {
@@ -292,7 +296,14 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
         // checkIfPanorama() TODO: Implement panorama using a FOSS library
 
         ensureBackgroundThread {
-            activity.getVideoResolution(mMedium.path)?.apply {
+            val s3Item = if (mMedium.isS3()) S3Library.find(mMedium.path) else null
+            val resolution = if (s3Item != null) {
+                Point(s3Item.width, s3Item.height).takeIf { it.x > 0 && it.y > 0 }
+            } else {
+                activity.getVideoResolution(mMedium.path)
+            }
+
+            resolution?.apply {
                 mVideoSize.x = x
                 mVideoSize.y = y
             }
@@ -478,26 +489,29 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
 
         val isContentUri = mMedium.path.startsWith("content://")
         val uri = if (isContentUri) Uri.parse(mMedium.path) else Uri.fromFile(File(mMedium.path))
-        val dataSpec = DataSpec(uri)
-        val fileDataSource = if (isContentUri) {
-            ContentDataSource(requireContext())
+        val mediaSource: MediaSource = if (S3DataSource.isNeededFor(mMedium.path)) {
+            ProgressiveMediaSource.Factory { S3DataSource() }.createMediaSource(MediaItem.fromUri(uri))
         } else {
-            FileDataSource()
+            val dataSpec = DataSpec(uri)
+            val fileDataSource = if (isContentUri) {
+                ContentDataSource(requireContext())
+            } else {
+                FileDataSource()
+            }
+
+            try {
+                fileDataSource.open(dataSpec)
+            } catch (e: Exception) {
+                fileDataSource.close()
+                activity?.showErrorToast(e)
+                return
+            }
+
+            val factory = DataSource.Factory { fileDataSource }
+            ProgressiveMediaSource.Factory(factory)
+                .createMediaSource(MediaItem.fromUri(fileDataSource.uri!!))
+                .also { fileDataSource.close() }
         }
-
-        try {
-            fileDataSource.open(dataSpec)
-        } catch (e: Exception) {
-            fileDataSource.close()
-            activity?.showErrorToast(e)
-            return
-        }
-
-        val factory = DataSource.Factory { fileDataSource }
-        val mediaSource: MediaSource = ProgressiveMediaSource.Factory(factory)
-            .createMediaSource(MediaItem.fromUri(fileDataSource.uri!!))
-
-        fileDataSource.close()
 
         mPlayOnPrepared = true
 
@@ -870,7 +884,8 @@ class VideoFragment : ViewPagerFragment(), TextureView.SurfaceTextureListener,
 
     private fun setupVideoDuration() {
         ensureBackgroundThread {
-            mDuration = context?.getDuration(mMedium.path)?.times(1000L)?.coerceAtLeast(0L) ?: 0L
+            val seconds = if (mMedium.isS3()) mMedium.videoDuration else context?.getDuration(mMedium.path)
+            mDuration = seconds?.times(1000L)?.coerceAtLeast(0L) ?: 0L
 
             activity?.runOnUiThread {
                 setupTimeHolder()

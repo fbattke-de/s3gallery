@@ -13,6 +13,8 @@ import org.fossify.gallery.helpers.*
 import org.fossify.gallery.models.Medium
 import java.io.File
 import com.awxkee.jxlcoder.JxlCoder
+import org.fossify.gallery.s3.getS3ExtendedDetails
+import org.fossify.gallery.s3.isS3
 
 abstract class ViewPagerFragment : Fragment() {
     var listener: FragmentListener? = null
@@ -43,6 +45,7 @@ abstract class ViewPagerFragment : Fragment() {
 
     fun getMediumExtendedDetails(medium: Medium): String {
         val context = context ?: return ""
+        if (medium.isS3()) return context.getS3ExtendedDetails(medium)
         val file = File(medium.path)
         if (!context.getDoesFilePathExist(file.absolutePath)) {
             return ""
