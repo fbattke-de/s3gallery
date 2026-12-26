@@ -11,6 +11,7 @@ import org.fossify.commons.interfaces.RefreshRecyclerViewListener
 import org.fossify.commons.views.MyRecyclerView
 import org.fossify.gallery.databinding.ItemManageFolderBinding
 import org.fossify.gallery.extensions.config
+import org.fossify.gallery.s3.getDisplayPath
 
 class ManageFoldersAdapter(
     activity: BaseSimpleActivity, var folders: ArrayList<String>, val isShowingExcludedFolders: Boolean, val listener: RefreshRecyclerViewListener?,
@@ -66,7 +67,7 @@ class ManageFoldersAdapter(
             root.setupViewBackground(activity)
             manageFolderHolder.isSelected = selectedKeys.contains(folder.hashCode())
             manageFolderTitle.apply {
-                text = folder
+                text = activity.getDisplayPath(folder)
                 setTextColor(context.getProperTextColor())
             }
 

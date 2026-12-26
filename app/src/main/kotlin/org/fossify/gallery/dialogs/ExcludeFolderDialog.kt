@@ -10,6 +10,8 @@ import org.fossify.commons.extensions.getBasePath
 import org.fossify.commons.extensions.setupDialogStuff
 import org.fossify.gallery.databinding.DialogExcludeFolderBinding
 import org.fossify.gallery.extensions.config
+import org.fossify.gallery.s3.getDisplayPath
+import org.fossify.gallery.s3.isS3Path
 
 class ExcludeFolderDialog(val activity: BaseSimpleActivity, val selectedPaths: List<String>, val callback: () -> Unit) {
     private val alternativePaths = getAlternativePathsList()
@@ -25,7 +27,7 @@ class ExcludeFolderDialog(val activity: BaseSimpleActivity, val selectedPaths: L
 
         alternativePaths.forEachIndexed { index, value ->
             val radioButton = RadioButtonBinding.inflate(activity.layoutInflater).root.apply {
-                text = alternativePaths[index]
+                text = activity.getDisplayPath(alternativePaths[index])
                 isChecked = index == 0
                 id = index
             }
@@ -67,6 +69,8 @@ class ExcludeFolderDialog(val activity: BaseSimpleActivity, val selectedPaths: L
             pathsList.add(basePath)
         }
 
+        // excluding a folder above the library would only be confusing
+        if (path.isS3Path()) pathsList.removeAll { !it.isS3Path() }
         return pathsList.reversed()
     }
 }

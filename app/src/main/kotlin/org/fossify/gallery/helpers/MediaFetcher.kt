@@ -21,6 +21,7 @@ import org.fossify.gallery.models.ThumbnailSection
 import java.io.File
 import java.util.Calendar
 import java.util.Locale
+import org.fossify.gallery.s3.getDisplayPath
 import org.fossify.gallery.s3.isS3Path
 
 class MediaFetcher(val context: Context) {
@@ -877,7 +878,7 @@ class MediaFetcher(val context: Context) {
             grouping and GROUP_BY_LAST_MODIFIED_MONTHLY != 0 || grouping and GROUP_BY_DATE_TAKEN_MONTHLY != 0 -> formatDate(key, false)
             grouping and GROUP_BY_FILE_TYPE != 0 -> getFileTypeString(key)
             grouping and GROUP_BY_EXTENSION != 0 -> key.uppercase(Locale.getDefault())
-            grouping and GROUP_BY_FOLDER != 0 -> context.humanizePath(key)
+            grouping and GROUP_BY_FOLDER != 0 -> if (key.isS3Path()) context.getDisplayPath(key) else context.humanizePath(key)
             else -> key
         }
 

@@ -25,6 +25,12 @@ private val anyS3Root = Regex("/data/(user/\\d+|data)/[^/,\"]+/no_backup/s3/libr
 /** Settings of an app with another id contain its data folder in the paths of the S3 library. */
 fun String.withOwnS3Root() = replace(anyS3Root) { S3Library.root }
 
+/** The name of the top folder of the library, which can be changed in the settings. */
+val Context.s3DisplayName get() = S3Library.settings.displayName.ifEmpty { getString(R.string.s3_library) }
+
+/** Only for showing: S3 paths start with the name of the library instead of the folder inside the app. */
+fun Context.getDisplayPath(path: String) = if (path.isS3Path()) s3DisplayName + path.removePrefix(S3Library.root) else path
+
 fun Medium.isS3() = path.isS3Path()
 
 /** What Glide should load for the thumbnail of this path */
@@ -48,7 +54,7 @@ fun Context.getS3ExtendedDetails(medium: Medium): String {
     val flags = config.extendedDetails
     val details = ArrayList<String>()
     if (flags and EXT_NAME != 0) details += item.name
-    if (flags and EXT_PATH != 0) details += "${getString(R.string.s3_library)}/${item.dir}"
+    if (flags and EXT_PATH != 0) details += "$s3DisplayName/${item.dir}"
     if (flags and EXT_SIZE != 0) details += item.size.formatSize()
     if (flags and EXT_RESOLUTION != 0 && item.width > 0) details += Point(item.width, item.height).formatAsResolution()
     if (flags and EXT_LAST_MODIFIED != 0) details += item.modified.formatDate(this)

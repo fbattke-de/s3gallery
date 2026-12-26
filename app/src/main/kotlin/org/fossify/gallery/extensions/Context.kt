@@ -119,6 +119,7 @@ import org.fossify.gallery.s3.doesMediaPathExist
 import org.fossify.gallery.s3.isS3
 import org.fossify.gallery.s3.groupS3Directories
 import org.fossify.gallery.s3.isS3Path
+import org.fossify.gallery.s3.s3DisplayName
 import org.fossify.gallery.s3.toThumbnailModel
 import org.fossify.gallery.svg.SvgSoftwareLayerSetter
 import java.io.File
@@ -132,6 +133,7 @@ import kotlin.math.min
 val Context.audioManager get() = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
 fun Context.getHumanizedFilename(path: String): String {
+    if (path.isS3Path()) return getFolderNameFromPath(path)
     val humanized = humanizePath(path)
     return humanized.substring(humanized.lastIndexOf("/") + 1)
 }
@@ -624,7 +626,7 @@ fun Context.getFolderNameFromPath(path: String): String {
         otgPath -> getString(org.fossify.commons.R.string.usb)
         FAVORITES -> getString(org.fossify.commons.R.string.favorites)
         RECYCLE_BIN -> getString(org.fossify.commons.R.string.recycle_bin)
-        S3Library.root -> getString(R.string.s3_library)
+        S3Library.root -> s3DisplayName
         else -> path.getFilenameFromPath()
     }
 }

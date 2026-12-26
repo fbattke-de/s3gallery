@@ -108,6 +108,8 @@ import org.fossify.gallery.models.AlbumCover
 import org.fossify.gallery.models.Directory
 import java.io.File
 import java.util.Collections
+import org.fossify.gallery.s3.S3Library
+import org.fossify.gallery.s3.getDisplayPath
 import org.fossify.gallery.s3.hideItems
 import org.fossify.gallery.s3.isS3Path
 
@@ -844,7 +846,10 @@ class DirectoryAdapter(
     private fun setupView(view: View, directory: Directory, holder: ViewHolder) {
         val isSelected = selectedKeys.contains(directory.path.hashCode())
         bindItem(view).apply {
-            dirPath?.text = "${directory.path.substringBeforeLast("/")}/"
+            dirPath?.text = when (directory.path) {
+                S3Library.root -> ""
+                else -> "${activity.getDisplayPath(directory.path.substringBeforeLast("/"))}/"
+            }
             val thumbnailType = when {
                 directory.tmb.isVideoFast() -> TYPE_VIDEOS
                 directory.tmb.isGif() -> TYPE_GIFS

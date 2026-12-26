@@ -12,6 +12,14 @@ class S3Settings(context: Context) {
         get() = prefs.getString("library", "")!!
         set(value) = prefs.edit { putString("library", value) }
 
+    /** shown for the top folder of the library, empty for the default */
+    var displayName: String
+        get() = prefs.getString("display_name", "")!!
+        set(value) = prefs.edit {
+            val name = value.replace(Regex("\\s+"), " ").trim().take(MAX_NAME_LENGTH)
+            putString("display_name", name.dropLastWhile { it.isHighSurrogate() }.trim())
+        }
+
     var indexName: String
         get() = prefs.getString("index_name", "")!!
         set(value) = prefs.edit { putString("index_name", value) }
@@ -30,6 +38,7 @@ class S3Settings(context: Context) {
         set(value) = prefs.edit { putLong("cache_limit", value) }
 
     companion object {
+        private const val MAX_NAME_LENGTH = 50
         const val DEFAULT_CACHE_LIMIT = 1_000_000_000L
     }
 }

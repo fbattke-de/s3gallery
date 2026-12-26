@@ -42,6 +42,12 @@ class S3SettingsActivity : SimpleActivity() {
         binding.apply {
             s3ImportHolder.setOnClickListener { pickConfig.launch("*/*") }
             s3LibraryHolder.setOnClickListener { askLibrary(S3Library.configFile, settings.library) }
+            s3DisplayNameHolder.setOnClickListener {
+                askText(R.string.s3_display_name, settings.displayName, hint = getString(R.string.s3_library), onCancel = {}) {
+                    settings.displayName = it
+                    showState()
+                }
+            }
             s3StatusHolder.setOnClickListener {
                 S3Library.refresh(force = true)
                 showState()
@@ -81,6 +87,7 @@ class S3SettingsActivity : SimpleActivity() {
         if (!S3Library.isConfigured) return@apply
 
         s3LibraryValue.text = settings.library
+        s3DisplayNameValue.text = s3DisplayName
         s3OnlyUnmetered.isChecked = settings.onlyUnmetered
         s3CacheLimitValue.text = settings.cacheLimit.asGigabytes()
 
@@ -198,11 +205,14 @@ class S3SettingsActivity : SimpleActivity() {
             .show()
     }
 
-    private fun askText(title: Int, initial: String, isPassword: Boolean = false, onCancel: () -> Unit, onDone: (String) -> Unit) {
+    private fun askText(
+        title: Int, initial: String, isPassword: Boolean = false, hint: String = "", onCancel: () -> Unit, onDone: (String) -> Unit
+    ) {
         if (isDestroyed) return
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or
                 if (isPassword) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            this.hint = hint
             setText(initial)
             setSelection(text.length)
         }

@@ -7,6 +7,7 @@
     <string name="s3_choose_remote">Which remote holds the photos?</string>
     <string name="s3_library_path">Library</string>
     <string name="s3_library_path_hint">rclone path of the folder that contains .s3gallery</string>
+    <string name="s3_display_name">Display name</string>
     <string name="s3_not_connected">Not connected</string>
     <string name="s3_connecting">Connecting…</string>
     <string name="s3_no_remotes">The file contains no usable remote</string>
