@@ -339,7 +339,7 @@ object S3Library {
         if (!file.exists()) {
             val item = find(path) ?: throw IOException("Not in the library: $path")
             remote().fetchOriginal(item.relativePath, file, item.size, cancel, progress)
-            file.setLastModified(item.modified)
+            file.setLastModified(item.modified.coerceAtLeast(0)) // Java does not accept dates before 1970
         }
         cache.added(file)
         return file

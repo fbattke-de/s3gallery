@@ -902,9 +902,10 @@ class MediaFetcher(val context: Context) {
     }
 
     private fun formatDate(timestamp: String, showDay: Boolean): String {
-        return if (timestamp.areDigitsOnly()) {
+        val millis = timestamp.toLongOrNull() // negative before 1970
+        return if (millis != null) {
             val cal = Calendar.getInstance(Locale.ENGLISH)
-            cal.timeInMillis = timestamp.toLong()
+            cal.timeInMillis = millis
             val format = if (showDay) context.config.dateFormat else "MMMM yyyy"
             DateFormat.format(format, cal).toString()
         } else {
